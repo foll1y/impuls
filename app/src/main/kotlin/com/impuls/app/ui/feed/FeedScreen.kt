@@ -598,7 +598,9 @@ private fun SwipeableImpulsCard(
     onSwipeRight: () -> Unit,
     onSwipeLeft: () -> Unit,
 ) {
-    val dismissState = rememberSwipeToDismissBoxState()
+    val dismissState = rememberSwipeToDismissBoxState(
+        positionalThreshold = { totalDistance -> totalDistance * 0.55f },
+    )
 
     LaunchedEffect(dismissState.currentValue) {
         when (dismissState.currentValue) {
