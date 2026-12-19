@@ -14,7 +14,9 @@ interface CardRepository {
     fun observeCard(id: Long): Flow<ImpulsCard?>
     fun observeQueueCount(): Flow<Int>
     suspend fun getCard(id: Long): ImpulsCard?
+    suspend fun getUpcomingReminders(nowMillis: Long = System.currentTimeMillis()): List<ImpulsCard>
     suspend fun saveCard(card: ImpulsCard): Long
+    suspend fun importCards(cards: List<ImpulsCard>): Int
     suspend fun updateStatus(id: Long, status: CardStatus)
     suspend fun toggleChecklistItem(cardId: Long, itemId: String)
     suspend fun deleteCard(id: Long)
@@ -37,6 +39,9 @@ class RoomCardRepository(
     override suspend fun getCard(id: Long): ImpulsCard? =
         cardDao.getById(id)?.toDomain()
 
+    override suspend fun getUpcomingReminders(nowMillis: Long): List<ImpulsCard> =
+        cardDao.getUpcomingReminders(nowMillis).map { it.toDomain() }
+
     override suspend fun saveCard(card: ImpulsCard): Long {
         val now = System.currentTimeMillis()
         val toSave = if (card.id == 0L) {
@@ -45,6 +50,21 @@ class RoomCardRepository(
             card.copy(updatedAtMillis = now)
         }
         return cardDao.upsert(toSave.toEntity())
+    }
+
+    override suspend fun importCards(cards: List<ImpulsCard>): Int {
+        var imported = 0
+        cards.forEach { incoming ->
+            val existing = cardDao.getBySyncId(incoming.syncId)
+            if (existing == null) {
+                cardDao.upsert(incoming.copy(id = 0L, captureId = null).toEntity())
+                imported++
+            } else if (incoming.updatedAtMillis > existing.updatedAtMillis) {
+                cardDao.upsert(incoming.copy(id = existing.id, captureId = existing.captureId).toEntity())
+                imported++
+            }
+        }
+        return imported
     }
 
     override suspend fun updateStatus(id: Long, status: CardStatus) {

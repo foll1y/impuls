@@ -38,6 +38,7 @@ data class ChecklistItem(
 
 data class ImpulsCard(
     val id: Long = 0L,
+    val syncId: String = UUID.randomUUID().toString(),
     val captureId: Long? = null,
     val type: CardType = CardType.TASK,
     val title: String,

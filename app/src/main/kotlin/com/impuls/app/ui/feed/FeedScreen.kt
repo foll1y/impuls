@@ -32,6 +32,8 @@ import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.AllInbox
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckBox
+import androidx.compose.material.icons.rounded.CheckBoxOutlineBlank
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Description
@@ -184,10 +186,6 @@ fun FeedScreen(
                             SwipeableImpulsCard(
                                 card = card,
                                 onClick = { onOpenCard(card.id) },
-                                onToggleChecklist = { itemId ->
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    viewModel.toggleChecklistItem(card.id, itemId)
-                                },
                                 onSwipeRight = {
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                     val previousStatus = card.status
@@ -597,7 +595,6 @@ private fun FloatingCaptureDock(
 private fun SwipeableImpulsCard(
     card: ImpulsCard,
     onClick: () -> Unit,
-    onToggleChecklist: (String) -> Unit,
     onSwipeRight: () -> Unit,
     onSwipeLeft: () -> Unit,
 ) {
@@ -661,7 +658,6 @@ private fun SwipeableImpulsCard(
             ImpulsCardItem(
                 card = card,
                 onClick = onClick,
-                onToggleChecklist = onToggleChecklist,
             )
         },
     )
@@ -672,7 +668,6 @@ private fun SwipeableImpulsCard(
 private fun ImpulsCardItem(
     card: ImpulsCard,
     onClick: () -> Unit,
-    onToggleChecklist: (String) -> Unit,
 ) {
     val visual = card.type.visual()
     val isDone = card.status == CardStatus.DONE
@@ -797,14 +792,21 @@ private fun ImpulsCardItem(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable { onToggleChecklist(item.id) }
                             .padding(vertical = 3.dp),
                     ) {
-                        Checkbox(
-                            checked = item.isDone,
-                            onCheckedChange = { onToggleChecklist(item.id) },
-                            modifier = Modifier.size(22.dp),
+                        Icon(
+                            imageVector = if (item.isDone) {
+                                Icons.Rounded.CheckBox
+                            } else {
+                                Icons.Rounded.CheckBoxOutlineBlank
+                            },
+                            contentDescription = null,
+                            tint = if (item.isDone) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.size(18.dp),
                         )
                         Spacer(Modifier.width(10.dp))
                         Text(
@@ -826,7 +828,7 @@ private fun ImpulsCardItem(
                         text = "+ ещё ${card.checklist.size - 3}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(start = 32.dp, top = 2.dp),
+                        modifier = Modifier.padding(start = 28.dp, top = 2.dp),
                     )
                 }
             }

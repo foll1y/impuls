@@ -12,6 +12,7 @@ import com.impuls.app.data.model.ChecklistItem
 import com.impuls.app.data.model.ImpulsCard
 import com.impuls.app.data.model.ThoughtCapture
 import kotlinx.serialization.json.Json
+import java.util.UUID
 
 private val entityJson = Json { ignoreUnknownKeys = true }
 
@@ -40,10 +41,12 @@ data class CaptureEntity(
         Index("captureId"),
         Index("status"),
         Index("type"),
+        Index("syncId"),
     ],
 )
 data class CardEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val syncId: String = UUID.randomUUID().toString(),
     val captureId: Long? = null,
     val type: String,
     val title: String,
@@ -66,6 +69,7 @@ fun CardEntity.toDomain(): ImpulsCard {
 
     return ImpulsCard(
         id = id,
+        syncId = syncId.ifBlank { UUID.randomUUID().toString() },
         captureId = captureId,
         type = runCatching { CardType.valueOf(type) }.getOrDefault(CardType.NOTE),
         title = title,
@@ -81,6 +85,7 @@ fun CardEntity.toDomain(): ImpulsCard {
 
 fun ImpulsCard.toEntity(): CardEntity = CardEntity(
     id = id,
+    syncId = syncId.ifBlank { UUID.randomUUID().toString() },
     captureId = captureId,
     type = type.name,
     title = title,

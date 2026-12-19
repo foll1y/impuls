@@ -13,9 +13,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.util.UUID
 
 data class CardEditorUiState(
     val cardId: Long = 0L,
+    val syncId: String = UUID.randomUUID().toString(),
     val isExisting: Boolean = false,
     val isLoading: Boolean = false,
     val type: CardType = CardType.TASK,
@@ -56,6 +58,7 @@ class CardEditorViewModel(
                     _uiState.update {
                         it.copy(
                             cardId = card.id,
+                            syncId = card.syncId,
                             isExisting = true,
                             isLoading = false,
                             type = card.type,
@@ -154,6 +157,7 @@ class CardEditorViewModel(
         val state = _uiState.value
         return ImpulsCard(
             id = state.cardId,
+            syncId = state.syncId,
             captureId = state.captureId,
             type = state.type,
             title = state.title.trim().ifEmpty { state.type.labelRu },
@@ -193,6 +197,7 @@ class CardEditorViewModel(
 
         val card = ImpulsCard(
             id = state.cardId,
+            syncId = state.syncId,
             captureId = state.captureId,
             type = state.type,
             title = effectiveTitle,

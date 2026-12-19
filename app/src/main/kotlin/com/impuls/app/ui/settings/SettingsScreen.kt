@@ -30,6 +30,8 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Restore
+import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -71,8 +73,10 @@ import com.impuls.app.data.AccentTheme
 import com.impuls.app.data.AiSettings
 import com.impuls.app.data.ProcessingMode
 import com.impuls.app.notifications.ImpulsNotifications
+import com.impuls.app.notifications.ReminderScheduler
 import com.impuls.app.ui.theme.previewSwatchColor
 import com.impuls.app.work.MorningDigestScheduler
+import java.time.LocalDate
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -87,6 +91,37 @@ fun SettingsScreen(
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
     ) { /* handled passively */ }
+
+    val createBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        if (uri != null) {
+            viewModel.buildBackupJson { jsonText ->
+                runCatching {
+                    context.contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(jsonText.toByteArray(Charsets.UTF_8))
+                    }
+                }
+            }
+        }
+    }
+
+    val openBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            val raw = runCatching {
+                context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+            }.getOrNull()
+            if (raw != null) {
+                viewModel.restoreFromBackupJson(raw) { reminders ->
+                    reminders.forEach { (cardId, remindAt) ->
+                        ReminderScheduler.scheduleCardReminder(context, cardId, remindAt)
+                    }
+                }
+            }
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -563,6 +598,66 @@ fun SettingsScreen(
             }
 
             HorizontalDivider()
+
+            // Backup & Restore section
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                shape = RoundedCornerShape(24.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        text = "Бэкап и восстановление",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = "Сохраняет все карточки, чеклисты, теги и напоминания в JSON-файл (без API-ключа). Облачная синхронизация Firebase появится в следующем обновлении.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        FilledTonalButton(
+                            onClick = {
+                                val fileName = "impuls-backup-${LocalDate.now()}.json"
+                                createBackupLauncher.launch(fileName)
+                            },
+                            shape = CircleShape,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Бэкап")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                openBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                            },
+                            shape = CircleShape,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Восстановить")
+                        }
+                    }
+
+                    state.backupMessage?.let { msg ->
+                        Text(
+                            text = msg,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+            }
 
             OutlinedButton(
                 onClick = {

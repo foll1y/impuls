@@ -4,13 +4,15 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [
         CardEntity::class,
         CaptureEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = false,
 )
 abstract class ImpulsDatabase : RoomDatabase() {
@@ -21,13 +23,24 @@ abstract class ImpulsDatabase : RoomDatabase() {
         @Volatile
         private var instance: ImpulsDatabase? = null
 
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE cards ADD COLUMN syncId TEXT NOT NULL DEFAULT ''")
+                db.execSQL("UPDATE cards SET syncId = 'local-' || id || '-' || createdAtMillis WHERE syncId = ''")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_cards_syncId ON cards(syncId)")
+            }
+        }
+
         fun getInstance(context: Context): ImpulsDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
                     context.applicationContext,
                     ImpulsDatabase::class.java,
                     "impuls.db",
-                ).build().also { instance = it }
+                )
+                    .addMigrations(MIGRATION_1_2)
+                    .build()
+                    .also { instance = it }
             }
         }
     }

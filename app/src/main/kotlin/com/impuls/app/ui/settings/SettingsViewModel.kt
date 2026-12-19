@@ -13,6 +13,7 @@ import com.impuls.app.data.CaptureRepository
 import com.impuls.app.data.CardRepository
 import com.impuls.app.data.ProcessingMode
 import com.impuls.app.data.SettingsRepository
+import com.impuls.app.export.BackupManager
 import com.impuls.app.export.MarkdownExporter
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -39,6 +40,7 @@ data class SettingsUiState(
     val isTesting: Boolean = false,
     val testResult: ConnectionTestResult? = null,
     val savedNotice: Boolean = false,
+    val backupMessage: String? = null,
 )
 
 class SettingsViewModel(
@@ -204,6 +206,43 @@ class SettingsViewModel(
         viewModelScope.launch {
             val cards = cardRepository.observeCards().first()
             onReady(MarkdownExporter.formatAll(cards))
+        }
+    }
+
+    fun buildBackupJson(onReady: (String) -> Unit) {
+        viewModelScope.launch {
+            val cards = cardRepository.observeCards().first()
+            onReady(BackupManager.serializeCards(cards))
+            _uiState.update { it.copy(backupMessage = "Бэкап сохранён (карточек: ${cards.size})") }
+        }
+    }
+
+    fun restoreFromBackupJson(
+        rawJson: String,
+        onRescheduleReminders: (List<Pair<Long, Long>>) -> Unit,
+    ) {
+        viewModelScope.launch {
+            val parsed = BackupManager.deserializeCards(rawJson)
+            parsed.onSuccess { cards ->
+                val count = cardRepository.importCards(cards)
+                val upcoming = cardRepository.getUpcomingReminders()
+                onRescheduleReminders(
+                    upcoming.mapNotNull { c -> c.remindAtMillis?.let { c.id to it } },
+                )
+                _uiState.update {
+                    it.copy(
+                        backupMessage = if (count > 0) {
+                            "Восстановлено карточек: $count"
+                        } else {
+                            "Все карточки из бэкапа уже есть в базе"
+                        },
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(backupMessage = "Ошибка файла бэкапа: ${err.localizedMessage ?: "неверный JSON"}")
+                }
+            }
         }
     }
 

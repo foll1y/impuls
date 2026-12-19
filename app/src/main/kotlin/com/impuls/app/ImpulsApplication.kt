@@ -11,6 +11,8 @@ import com.impuls.app.data.RoomCardRepository
 import com.impuls.app.data.SettingsRepository
 import com.impuls.app.data.local.ImpulsDatabase
 import com.impuls.app.notifications.ImpulsNotifications
+import com.impuls.app.sync.CloudSyncEngine
+import com.impuls.app.sync.NoOpCloudSyncEngine
 import com.impuls.app.work.CaptureQueueScheduler
 
 class ImpulsApplication : Application() {
@@ -20,6 +22,8 @@ class ImpulsApplication : Application() {
     }
 
     val database: ImpulsDatabase by lazy { ImpulsDatabase.getInstance(this) }
+
+    val cloudSyncEngine: CloudSyncEngine by lazy { NoOpCloudSyncEngine() }
 
     val settingsRepository: SettingsRepository by lazy {
         SettingsRepository(this)

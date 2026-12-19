@@ -17,6 +17,12 @@ interface CardDao {
     @Query("SELECT * FROM cards WHERE id = :id LIMIT 1")
     suspend fun getById(id: Long): CardEntity?
 
+    @Query("SELECT * FROM cards WHERE syncId = :syncId LIMIT 1")
+    suspend fun getBySyncId(syncId: String): CardEntity?
+
+    @Query("SELECT * FROM cards WHERE remindAtMillis IS NOT NULL AND remindAtMillis > :nowMillis AND status NOT IN ('DONE', 'ARCHIVED')")
+    suspend fun getUpcomingReminders(nowMillis: Long): List<CardEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(card: CardEntity): Long
 
