@@ -73,7 +73,6 @@ fun MainNavigation() {
                     factory = SettingsViewModel.factory(
                         settingsRepository = app.settingsRepository,
                         thoughtProcessor = app.thoughtProcessor,
-                        geminiNanoProcessor = app.geminiNanoProcessor,
                         captureRepository = app.captureRepository,
                         cardRepository = app.cardRepository,
                     ),

@@ -4,8 +4,6 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.impuls.app.ai.ConnectionTestResult
-import com.impuls.app.ai.GeminiNanoThoughtProcessor
-import com.impuls.app.ai.NanoModelStatus
 import com.impuls.app.ai.ThoughtProcessor
 import com.impuls.app.data.AccentTheme
 import com.impuls.app.data.AiSettings
@@ -34,10 +32,6 @@ data class SettingsUiState(
     val availableModels: List<String> = AiSettings.PRESET_MODELS,
     val isLoadingModels: Boolean = false,
     val modelsError: String? = null,
-    val nanoStatus: NanoModelStatus? = null,
-    val nanoStatusDetail: String? = null,
-    val nanoDownloadProgress: String? = null,
-    val isCheckingNano: Boolean = false,
     val isTesting: Boolean = false,
     val testResult: ConnectionTestResult? = null,
     val savedNotice: Boolean = false,
@@ -47,7 +41,6 @@ data class SettingsUiState(
 class SettingsViewModel(
     private val settingsRepository: SettingsRepository,
     private val thoughtProcessor: ThoughtProcessor,
-    private val geminiNanoProcessor: GeminiNanoThoughtProcessor,
     private val captureRepository: CaptureRepository,
     private val cardRepository: CardRepository,
 ) : ViewModel() {
@@ -71,7 +64,13 @@ class SettingsViewModel(
                     availableModels = current.cachedModels.ifEmpty { AiSettings.PRESET_MODELS },
                 )
             }
-            refreshNanoStatus()
+        }
+    }
+
+    fun updateProcessingMode(mode: ProcessingMode) {
+        _uiState.update { it.copy(processingMode = mode, savedNotice = false) }
+        viewModelScope.launch {
+            settingsRepository.setProcessingMode(mode)
         }
     }
 
@@ -86,39 +85,6 @@ class SettingsViewModel(
         _uiState.update { it.copy(accentTheme = accent) }
         viewModelScope.launch {
             settingsRepository.setAccentTheme(accent)
-        }
-    }
-
-    fun updateProcessingMode(mode: ProcessingMode) {
-        _uiState.update { it.copy(processingMode = mode, savedNotice = false) }
-        viewModelScope.launch {
-            settingsRepository.setProcessingMode(mode)
-            if (mode == ProcessingMode.LOCAL_ONLY) {
-                refreshNanoStatus()
-            }
-        }
-    }
-
-    fun refreshNanoStatus() {
-        viewModelScope.launch {
-            _uiState.update { it.copy(isCheckingNano = true) }
-            val info = geminiNanoProcessor.checkStatus()
-            _uiState.update {
-                it.copy(
-                    isCheckingNano = false,
-                    nanoStatus = info.status,
-                    nanoStatusDetail = info.detail,
-                )
-            }
-        }
-    }
-
-    fun downloadGeminiNano() {
-        viewModelScope.launch {
-            geminiNanoProcessor.downloadModel().collect { progressText ->
-                _uiState.update { it.copy(nanoDownloadProgress = progressText) }
-            }
-            refreshNanoStatus()
         }
     }
 
@@ -201,7 +167,7 @@ class SettingsViewModel(
                 digestEnabled = current.digestEnabled,
                 digestHour = current.digestHour,
             )
-            if (current.processingMode == ProcessingMode.LOCAL_ONLY || current.apiKey.isNotBlank()) {
+            if (current.apiKey.isNotBlank()) {
                 captureRepository.retryAllFailed()
             }
             _uiState.update { it.copy(savedNotice = true) }
@@ -257,7 +223,6 @@ class SettingsViewModel(
         fun factory(
             settingsRepository: SettingsRepository,
             thoughtProcessor: ThoughtProcessor,
-            geminiNanoProcessor: GeminiNanoThoughtProcessor,
             captureRepository: CaptureRepository,
             cardRepository: CardRepository,
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
@@ -266,7 +231,6 @@ class SettingsViewModel(
                 return SettingsViewModel(
                     settingsRepository = settingsRepository,
                     thoughtProcessor = thoughtProcessor,
-                    geminiNanoProcessor = geminiNanoProcessor,
                     captureRepository = captureRepository,
                     cardRepository = cardRepository,
                 ) as T

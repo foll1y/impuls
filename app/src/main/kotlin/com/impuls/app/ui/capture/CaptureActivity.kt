@@ -1,16 +1,12 @@
 package com.impuls.app.ui.capture
 
 import android.Manifest
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.os.Build
 import android.os.Bundle
-import android.speech.RecognitionListener
-import android.speech.RecognitionSupport
-import android.speech.RecognitionSupportCallback
 import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -66,20 +62,24 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.impuls.app.ImpulsApplication
+import com.impuls.app.ai.LocalThoughtProcessor
 import com.impuls.app.audio.AudioRecorder
 import com.impuls.app.data.AiSettings
 import com.impuls.app.data.ProcessingMode
+import com.impuls.app.data.model.CardStatus
+import com.impuls.app.data.model.ChecklistItem
+import com.impuls.app.data.model.ImpulsCard
+import com.impuls.app.notifications.ReminderScheduler
 import com.impuls.app.ui.theme.ImpulsTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.time.ZonedDateTime
 
 enum class CaptureOverlayMode {
     VOICE,
@@ -112,7 +112,7 @@ class CaptureActivity : ComponentActivity() {
             ) {
                 CaptureOverlaySheet(
                     initialMode = initialMode,
-                    isLocalMode = settings.processingMode == ProcessingMode.LOCAL_ONLY,
+                    isLocalFastMode = settings.processingMode == ProcessingMode.LOCAL_FAST,
                     recorder = recorder,
                     hasAudioPermission = {
                         ContextCompat.checkSelfPermission(
@@ -125,14 +125,35 @@ class CaptureActivity : ComponentActivity() {
                         Toast.makeText(this, "Голосовая сохранена в очередь", Toast.LENGTH_SHORT).show()
                         finish()
                     },
-                    onSaveText = { rawText ->
+                    onSaveTextCloud = { rawText ->
                         app.captureRepository.enqueueText(rawText)
-                        val msg = if (settings.processingMode == ProcessingMode.LOCAL_ONLY) {
-                            "Разбираю локально..."
-                        } else {
-                            "Текст сохранён в очередь"
+                        Toast.makeText(this, "Текст сохранён в очередь", Toast.LENGTH_SHORT).show()
+                        finish()
+                    },
+                    onParseLocalInstant = { rawText ->
+                        val parsed = LocalThoughtProcessor.parse(rawText, ZonedDateTime.now())
+                        parsed.cards.forEach { item ->
+                            val savedId = app.cardRepository.saveCard(
+                                ImpulsCard(
+                                    type = item.type,
+                                    title = item.title,
+                                    body = item.body,
+                                    checklist = item.checklist.map { ChecklistItem(text = it) },
+                                    tags = item.tags,
+                                    remindAtMillis = item.remindAtMillis,
+                                    status = CardStatus.INBOX,
+                                ),
+                            )
+                            item.remindAtMillis?.let { remindAt ->
+                                ReminderScheduler.scheduleCardReminder(this, savedId, remindAt)
+                            }
                         }
-                        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                        val count = parsed.cards.size
+                        Toast.makeText(
+                            this,
+                            if (count == 1) "Карточка создана локально" else "Создано карточек: $count",
+                            Toast.LENGTH_SHORT,
+                        ).show()
                         finish()
                     },
                     onDismiss = {
@@ -167,174 +188,68 @@ class CaptureActivity : ComponentActivity() {
 @Composable
 private fun CaptureOverlaySheet(
     initialMode: CaptureOverlayMode,
-    isLocalMode: Boolean,
+    isLocalFastMode: Boolean,
     recorder: AudioRecorder,
     hasAudioPermission: () -> Boolean,
     onSaveAudio: suspend (String) -> Unit,
-    onSaveText: suspend (String) -> Unit,
+    onSaveTextCloud: suspend (String) -> Unit,
+    onParseLocalInstant: suspend (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val context = LocalContext.current
     var mode by remember { mutableStateOf(initialMode) }
     var isRecording by remember { mutableStateOf(false) }
     var elapsedSeconds by remember { mutableIntStateOf(0) }
     var amplitude by remember { mutableFloatStateOf(0f) }
-    var liveTranscript by remember { mutableStateOf("") }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var permissionDenied by remember { mutableStateOf(false) }
     var dumpText by remember { mutableStateOf("") }
-
-    var speechRecognizer by remember { mutableStateOf<SpeechRecognizer?>(null) }
+    var launchedLocalVoiceOnce by remember { mutableStateOf(false) }
 
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
 
-    fun stopLocalSpeech() {
-        runCatching {
-            speechRecognizer?.stopListening()
-            speechRecognizer?.destroy()
+    val nativeVoiceLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val spoken = result.data
+                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()
+                ?.trim()
+                .orEmpty()
+            if (spoken.isNotEmpty()) {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                scope.launch { onParseLocalInstant(spoken) }
+            } else {
+                errorMessage = "Ничего не распознано — попробуй ещё раз"
+            }
         }
-        speechRecognizer = null
     }
 
-    fun launchRecognizer(useOnDevice: Boolean, preferOffline: Boolean) {
-        stopLocalSpeech()
-        liveTranscript = ""
-        val sr = if (useOnDevice && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
-        } else {
-            SpeechRecognizer.createSpeechRecognizer(context)
-        }
-        sr.setRecognitionListener(
-            object : RecognitionListener {
-                override fun onReadyForSpeech(params: Bundle?) {}
-                override fun onBeginningOfSpeech() {}
-                override fun onRmsChanged(rmsdB: Float) {
-                    amplitude = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
-                }
-                override fun onBufferReceived(buffer: ByteArray?) {}
-                override fun onEndOfSpeech() {
-                    isRecording = false
-                }
-                override fun onError(error: Int) {
-                    if (useOnDevice && (error == SpeechRecognizer.ERROR_NO_MATCH ||
-                            error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED ||
-                            error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE) &&
-                        liveTranscript.isBlank() &&
-                        SpeechRecognizer.isRecognitionAvailable(context)
-                    ) {
-                        // Fallback to standard recognizer if on-device ru-RU failed
-                        launchRecognizer(useOnDevice = false, preferOffline = false)
-                        return
-                    }
-                    isRecording = false
-                    if (liveTranscript.isBlank()) {
-                        errorMessage = when (error) {
-                            SpeechRecognizer.ERROR_NO_MATCH -> "Речь не расслышана — попробуй говорить чуть громче"
-                            SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Ничего не услышал — нажми «Начать»"
-                            SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
-                                "Для распознавания нужен скачанный русский оффлайн-пакет или сеть"
-                            else -> "Ошибка распознавания (код $error), попробуй ещё раз"
-                        }
-                    }
-                }
-                override fun onResults(results: Bundle?) {
-                    val text = results
-                        ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                        ?.firstOrNull()
-                        ?.trim()
-                        .orEmpty()
-                    if (text.isNotEmpty()) liveTranscript = text
-                    isRecording = false
-                }
-                override fun onPartialResults(partialResults: Bundle?) {
-                    val partial = partialResults
-                        ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                        ?.firstOrNull()
-                        ?.trim()
-                        .orEmpty()
-                    if (partial.isNotEmpty()) liveTranscript = partial
-                }
-                override fun onEvent(eventType: Int, params: Bundle?) {}
-            },
-        )
+    fun launchNativeVoiceInput() {
+        errorMessage = null
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
-            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 3000L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 3000L)
-            if (preferOffline) {
-                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
-            }
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Диктуй мысли для Impuls...")
         }
-        speechRecognizer = sr
-        isRecording = true
-        elapsedSeconds = 0
-        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-        sr.startListening(intent)
+        runCatching {
+            nativeVoiceLauncher.launch(intent)
+        }.onFailure {
+            errorMessage = "Системный голосовой ввод недоступен на устройстве"
+        }
     }
 
-    fun startRecording() {
+    fun startCloudAudioRecording() {
         errorMessage = null
-        val canOnDevice = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-            SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
-        val canStandard = SpeechRecognizer.isRecognitionAvailable(context)
-
-        if (isLocalMode && (canOnDevice || canStandard)) {
-            if (canOnDevice && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                val probe = SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
-                val probeIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
-                }
-                probe.checkRecognitionSupport(
-                    probeIntent,
-                    ContextCompat.getMainExecutor(context),
-                    object : RecognitionSupportCallback {
-                        override fun onSupportResult(recognitionSupport: RecognitionSupport) {
-                            val installedRu = recognitionSupport.installedOnDeviceLanguages.any {
-                                it.startsWith("ru", ignoreCase = true)
-                            }
-                            if (installedRu) {
-                                probe.destroy()
-                                launchRecognizer(useOnDevice = true, preferOffline = true)
-                            } else {
-                                val downloadableRu = recognitionSupport.supportedOnDeviceLanguages.any {
-                                    it.startsWith("ru", ignoreCase = true)
-                                }
-                                if (downloadableRu) {
-                                    runCatching { probe.triggerModelDownload(probeIntent) }
-                                }
-                                probe.destroy()
-                                launchRecognizer(
-                                    useOnDevice = !canStandard,
-                                    preferOffline = false,
-                                )
-                            }
-                        }
-
-                        override fun onError(error: Int) {
-                            probe.destroy()
-                            launchRecognizer(
-                                useOnDevice = !canStandard,
-                                preferOffline = false,
-                            )
-                        }
-                    },
-                )
-            } else {
-                launchRecognizer(useOnDevice = canOnDevice, preferOffline = canOnDevice)
-            }
-        } else {
-            runCatching {
-                recorder.start()
-                isRecording = true
-                elapsedSeconds = 0
-                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-            }.onFailure { err ->
-                isRecording = false
-                errorMessage = "Не удалось запустить микрофон: ${err.localizedMessage ?: "ошибка"}"
-            }
+        runCatching {
+            recorder.start()
+            isRecording = true
+            elapsedSeconds = 0
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        }.onFailure { err ->
+            isRecording = false
+            errorMessage = "Не удалось запустить микрофон: ${err.localizedMessage ?: "ошибка"}"
         }
     }
 
@@ -343,36 +258,44 @@ private fun CaptureOverlaySheet(
     ) { granted ->
         if (granted) {
             permissionDenied = false
-            if (mode == CaptureOverlayMode.VOICE && !isRecording) {
-                startRecording()
+            if (mode == CaptureOverlayMode.VOICE && !isLocalFastMode && !isRecording) {
+                startCloudAudioRecording()
             }
         } else {
             permissionDenied = true
         }
     }
 
-    LaunchedEffect(mode, isLocalMode) {
+    LaunchedEffect(mode, isLocalFastMode) {
         if (mode == CaptureOverlayMode.VOICE) {
-            if (hasAudioPermission()) {
-                if (!isRecording) startRecording()
+            if (isLocalFastMode) {
+                if (isRecording) {
+                    recorder.cancel()
+                    isRecording = false
+                }
+                if (!launchedLocalVoiceOnce) {
+                    launchedLocalVoiceOnce = true
+                    launchNativeVoiceInput()
+                }
             } else {
-                permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                if (hasAudioPermission()) {
+                    if (!isRecording) startCloudAudioRecording()
+                } else {
+                    permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                }
             }
         } else {
             if (isRecording) {
-                stopLocalSpeech()
                 recorder.cancel()
                 isRecording = false
             }
         }
     }
 
-    LaunchedEffect(isRecording, isLocalMode) {
+    LaunchedEffect(isRecording) {
         var ticks = 0
         while (isRecording) {
-            if (!isLocalMode) {
-                amplitude = recorder.getNormalizedAmplitude()
-            }
+            amplitude = recorder.getNormalizedAmplitude()
             delay(100)
             ticks++
             if (ticks % 10 == 0) {
@@ -384,7 +307,6 @@ private fun CaptureOverlaySheet(
 
     DisposableEffect(Unit) {
         onDispose {
-            stopLocalSpeech()
             if (recorder.isRecording) {
                 recorder.cancel()
             }
@@ -397,10 +319,7 @@ private fun CaptureOverlaySheet(
             .clickable(
                 indication = null,
                 interactionSource = remember { MutableInteractionSource() },
-                onClick = {
-                    stopLocalSpeech()
-                    onDismiss()
-                },
+                onClick = onDismiss,
             ),
         contentAlignment = Alignment.BottomCenter,
     ) {
@@ -443,7 +362,7 @@ private fun CaptureOverlaySheet(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         ModeSegmentPill(
-                            label = if (isLocalMode) "Голос · Оффлайн" else "Голос",
+                            label = if (isLocalFastMode) "Голос · Локально" else "Голос",
                             icon = Icons.Rounded.Mic,
                             selected = mode == CaptureOverlayMode.VOICE,
                             onClick = { mode = CaptureOverlayMode.VOICE },
@@ -457,7 +376,7 @@ private fun CaptureOverlaySheet(
                     }
                 }
 
-                Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.height(22.dp))
 
                 if (mode == CaptureOverlayMode.VOICE) {
                     val pulseScale by animateFloatAsState(
@@ -466,13 +385,13 @@ private fun CaptureOverlaySheet(
                     )
 
                     Box(
-                        modifier = Modifier.size(110.dp),
+                        modifier = Modifier.size(116.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         if (isRecording) {
                             Box(
                                 modifier = Modifier
-                                    .size(90.dp)
+                                    .size(94.dp)
                                     .scale(pulseScale)
                                     .clip(CircleShape)
                                     .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)),
@@ -480,66 +399,68 @@ private fun CaptureOverlaySheet(
                         }
                         Box(
                             modifier = Modifier
-                                .size(68.dp)
+                                .size(70.dp)
                                 .clip(CircleShape)
                                 .background(
-                                    if (isRecording) {
+                                    if (isRecording || isLocalFastMode) {
                                         MaterialTheme.colorScheme.primary
                                     } else {
                                         MaterialTheme.colorScheme.secondaryContainer
                                     },
-                                ),
+                                )
+                                .clickable(enabled = isLocalFastMode) { launchNativeVoiceInput() },
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
-                                imageVector = if (isRecording) Icons.Rounded.Mic else Icons.Rounded.Stop,
+                                imageVector = if (isRecording || isLocalFastMode) Icons.Rounded.Mic else Icons.Rounded.Stop,
                                 contentDescription = null,
-                                tint = if (isRecording) {
+                                tint = if (isRecording || isLocalFastMode) {
                                     MaterialTheme.colorScheme.onPrimary
                                 } else {
                                     MaterialTheme.colorScheme.onSecondaryContainer
                                 },
-                                modifier = Modifier.size(30.dp),
+                                modifier = Modifier.size(32.dp),
                             )
                         }
                     }
 
-                    Spacer(Modifier.height(10.dp))
-
-                    val barMultipliers = listOf(0.45f, 0.75f, 1.0f, 0.65f, 0.95f, 0.7f, 0.4f)
-                    Row(
-                        modifier = Modifier.height(26.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        barMultipliers.forEach { mult ->
-                            val targetHeight = if (isRecording) {
-                                (8f + (amplitude * 18f * mult) + (mult * 4f)).coerceIn(6f, 26f)
-                            } else {
-                                6f
+                    if (!isLocalFastMode) {
+                        Spacer(Modifier.height(12.dp))
+                        val barMultipliers = listOf(0.45f, 0.75f, 1.0f, 0.65f, 0.95f, 0.7f, 0.4f)
+                        Row(
+                            modifier = Modifier.height(28.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            barMultipliers.forEach { mult ->
+                                val targetHeight = if (isRecording) {
+                                    (8f + (amplitude * 20f * mult) + (mult * 4f)).coerceIn(6f, 28f)
+                                } else {
+                                    6f
+                                }
+                                val barHeight by animateDpAsState(
+                                    targetValue = targetHeight.dp,
+                                    label = "waveBar",
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .width(4.dp)
+                                        .height(barHeight)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.primary),
+                                )
                             }
-                            val barHeight by animateDpAsState(
-                                targetValue = targetHeight.dp,
-                                label = "waveBar",
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .width(4.dp)
-                                    .height(barHeight)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.primary),
-                            )
                         }
                     }
 
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(14.dp))
 
                     Text(
                         text = when {
                             permissionDenied -> "Нужен доступ к микрофону"
                             errorMessage != null -> errorMessage!!
+                            isLocalFastMode -> "Быстрый локальный ввод"
                             isRecording -> "Слушаю · ${formatDuration(elapsedSeconds)}"
-                            isLocalMode && liveTranscript.isNotBlank() -> "Готово к разбору"
                             else -> "Нажми «Начать»"
                         },
                         style = MaterialTheme.typography.titleMedium,
@@ -548,44 +469,24 @@ private fun CaptureOverlaySheet(
 
                     Spacer(Modifier.height(6.dp))
 
-                    if (isLocalMode && liveTranscript.isNotBlank()) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 4.dp),
-                        ) {
-                            Text(
-                                text = liveTranscript,
-                                style = MaterialTheme.typography.bodyMedium,
-                                textAlign = TextAlign.Start,
-                                modifier = Modifier.padding(12.dp),
-                            )
-                        }
-                    } else {
-                        Text(
-                            text = if (isLocalMode) {
-                                "Оффлайн-речь → разбор на устройстве (Gemini Nano)"
-                            } else {
-                                "Говори как есть — Impuls сам разберёт на карточки"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                    Text(
+                        text = if (isLocalFastMode) {
+                            "Системный голосовой ввод → мгновенная нарезка на карточки"
+                        } else {
+                            "Говори как есть — без сети запись подождёт в очереди"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
 
-                    Spacer(Modifier.height(22.dp))
+                    Spacer(Modifier.height(24.dp))
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         FilledTonalButton(
-                            onClick = {
-                                stopLocalSpeech()
-                                onDismiss()
-                            },
+                            onClick = onDismiss,
                             shape = CircleShape,
                             modifier = Modifier
                                 .weight(1f)
@@ -596,7 +497,19 @@ private fun CaptureOverlaySheet(
                             Text("Отмена")
                         }
 
-                        if (permissionDenied) {
+                        if (isLocalFastMode) {
+                            Button(
+                                onClick = { launchNativeVoiceInput() },
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(50.dp),
+                            ) {
+                                Icon(Icons.Rounded.Mic, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Диктовать")
+                            }
+                        } else if (permissionDenied) {
                             Button(
                                 onClick = { permissionLauncher.launch(Manifest.permission.RECORD_AUDIO) },
                                 shape = CircleShape,
@@ -605,51 +518,6 @@ private fun CaptureOverlaySheet(
                                     .height(50.dp),
                             ) {
                                 Text("Разрешить")
-                            }
-                        } else if (isLocalMode) {
-                            if (liveTranscript.isNotBlank()) {
-                                Button(
-                                    onClick = {
-                                        stopLocalSpeech()
-                                        isRecording = false
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        val finalText = liveTranscript.trim()
-                                        scope.launch { onSaveText(finalText) }
-                                    },
-                                    shape = CircleShape,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(50.dp),
-                                ) {
-                                    Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Готово")
-                                }
-                            } else if (isRecording) {
-                                Button(
-                                    onClick = {
-                                        speechRecognizer?.stopListening()
-                                        isRecording = false
-                                    },
-                                    shape = CircleShape,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(50.dp),
-                                ) {
-                                    Text("Стоп")
-                                }
-                            } else {
-                                Button(
-                                    onClick = { startRecording() },
-                                    shape = CircleShape,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(50.dp),
-                                ) {
-                                    Icon(Icons.Rounded.Mic, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Начать")
-                                }
                             }
                         } else if (isRecording) {
                             Button(
@@ -674,7 +542,7 @@ private fun CaptureOverlaySheet(
                             }
                         } else {
                             Button(
-                                onClick = { startRecording() },
+                                onClick = { startCloudAudioRecording() },
                                 shape = CircleShape,
                                 modifier = Modifier
                                     .weight(1f)
@@ -741,7 +609,13 @@ private fun CaptureOverlaySheet(
                                 val text = dumpText.trim()
                                 if (text.isNotEmpty()) {
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    scope.launch { onSaveText(text) }
+                                    scope.launch {
+                                        if (isLocalFastMode) {
+                                            onParseLocalInstant(text)
+                                        } else {
+                                            onSaveTextCloud(text)
+                                        }
+                                    }
                                 }
                             },
                             enabled = dumpText.isNotBlank(),
@@ -752,7 +626,7 @@ private fun CaptureOverlaySheet(
                         ) {
                             Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text(if (isLocalMode) "Разобрать" else "В очередь")
+                            Text(if (isLocalFastMode) "Разобрать" else "В очередь")
                         }
                     }
                 }

@@ -1,7 +1,6 @@
 package com.impuls.app
 
 import android.app.Application
-import com.impuls.app.ai.GeminiNanoThoughtProcessor
 import com.impuls.app.ai.GeminiThoughtProcessor
 import com.impuls.app.ai.ThoughtProcessor
 import com.impuls.app.data.CaptureRepository
@@ -33,10 +32,6 @@ class ImpulsApplication : Application() {
         GeminiThoughtProcessor(settingsRepository = settingsRepository)
     }
 
-    val geminiNanoProcessor: GeminiNanoThoughtProcessor by lazy {
-        GeminiNanoThoughtProcessor()
-    }
-
     val cardRepository: CardRepository by lazy {
         RoomCardRepository(
             cardDao = database.cardDao(),
@@ -47,9 +42,7 @@ class ImpulsApplication : Application() {
     val captureRepository: CaptureRepository by lazy {
         RoomCaptureRepository(
             captureDao = database.captureDao(),
-            onScheduleProcessing = {
-                CaptureQueueScheduler.enqueue(this, requiresNetwork = false)
-            },
+            onScheduleProcessing = { CaptureQueueScheduler.enqueue(this) },
         )
     }
 }

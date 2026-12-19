@@ -28,7 +28,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Save
@@ -68,7 +67,6 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.impuls.app.ai.ConnectionTestResult
-import com.impuls.app.ai.NanoModelStatus
 import com.impuls.app.data.AccentTheme
 import com.impuls.app.data.AiSettings
 import com.impuls.app.data.ProcessingMode
@@ -258,7 +256,7 @@ fun SettingsScreen(
                 }
             }
 
-            // Processing engine mode (Cloud Gemini API vs On-Device Gemini Nano)
+            // Processing mode selector
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 shape = RoundedCornerShape(24.dp),
@@ -266,14 +264,13 @@ fun SettingsScreen(
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Text(
-                        text = "Движок разбора мыслей",
+                        text = "Режим разбора мыслей",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                     )
-
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -303,184 +300,127 @@ fun SettingsScreen(
                             }
                         }
                     }
-
-                    if (state.processingMode == ProcessingMode.LOCAL_ONLY) {
-                        val statusText = state.nanoStatus?.labelRu ?: "Проверяю Gemini Nano..."
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Text(
-                                    text = "Статус Pixel Gemini Nano (AICore):",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                Text(
-                                    text = statusText,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Medium,
-                                )
-                                state.nanoStatusDetail?.let { detail ->
-                                    Text(
-                                        text = detail,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                state.nanoDownloadProgress?.let { progress ->
-                                    Text(
-                                        text = progress,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.primary,
-                                    )
-                                }
-                            }
-                        }
-
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            if (state.nanoStatus == NanoModelStatus.DOWNLOADABLE) {
-                                Button(
-                                    onClick = viewModel::downloadGeminiNano,
-                                    shape = CircleShape,
-                                    modifier = Modifier.weight(1f),
-                                ) {
-                                    Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Скачать Nano")
-                                }
-                            }
-                            FilledTonalButton(
-                                onClick = viewModel::refreshNanoStatus,
-                                enabled = !state.isCheckingNano,
-                                shape = CircleShape,
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(if (state.isCheckingNano) "Проверяю..." else "Проверить")
-                            }
-                        }
-                    }
+                    Text(
+                        text = if (state.processingMode == ProcessingMode.LOCAL_FAST) {
+                            "Системный голосовой ввод Pixel + мгновенный оффлайн-разбор на устройстве без интернета и API."
+                        } else {
+                            "Запись в живую оффлайн-очередь и умный ИИ-разбор через Gemini API."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
 
             if (state.processingMode == ProcessingMode.GEMINI_API) {
                 Text(
                     text = "Gemini API (Free Tier)",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
 
-                OutlinedTextField(
-                    value = state.apiKey,
-                    onValueChange = viewModel::updateApiKey,
-                    label = { Text("Gemini API Key") },
-                    placeholder = { Text("AIzaSy...") },
-                    singleLine = true,
-                    visualTransformation = if (showKey) {
-                        VisualTransformation.None
-                    } else {
-                        PasswordVisualTransformation()
-                    },
-                    trailingIcon = {
-                        IconButton(onClick = { showKey = !showKey }) {
-                            Icon(
-                                imageVector = if (showKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                contentDescription = if (showKey) "Скрыть" else "Показать",
-                            )
-                        }
-                    },
-                    supportingText = {
-                        Text("Бесплатный ключ создаётся в Google AI Studio: aistudio.google.com/apikey")
-                    },
+            OutlinedTextField(
+                value = state.apiKey,
+                onValueChange = viewModel::updateApiKey,
+                label = { Text("Gemini API Key") },
+                placeholder = { Text("AIzaSy...") },
+                singleLine = true,
+                visualTransformation = if (showKey) {
+                    VisualTransformation.None
+                } else {
+                    PasswordVisualTransformation()
+                },
+                trailingIcon = {
+                    IconButton(onClick = { showKey = !showKey }) {
+                        Icon(
+                            imageVector = if (showKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                            contentDescription = if (showKey) "Скрыть" else "Показать",
+                        )
+                    }
+                },
+                supportingText = {
+                    Text("Бесплатный ключ создаётся в Google AI Studio: aistudio.google.com/apikey")
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
                     modifier = Modifier.fillMaxWidth(),
-                )
-
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "Модель",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    TextButton(
+                        onClick = viewModel::loadAvailableModels,
+                        enabled = !state.isLoadingModels && state.apiKey.isNotBlank(),
                     ) {
-                        Text(
-                            text = "Модель",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        TextButton(
-                            onClick = viewModel::loadAvailableModels,
-                            enabled = !state.isLoadingModels && state.apiKey.isNotBlank(),
-                        ) {
-                            if (state.isLoadingModels) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(14.dp),
-                                    strokeWidth = 2.dp,
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text("Загружаю...")
-                            } else {
-                                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Загрузить мои модели")
-                            }
-                        }
-                    }
-
-                    state.modelsError?.let { err ->
-                        Text(
-                            text = err,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        state.availableModels.take(8).forEach { preset ->
-                            FilterChip(
-                                selected = state.modelName == preset,
-                                onClick = { viewModel.updateModelName(preset) },
-                                label = { Text(preset) },
+                        if (state.isLoadingModels) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                strokeWidth = 2.dp,
                             )
+                            Spacer(Modifier.width(6.dp))
+                            Text("Загружаю...")
+                        } else {
+                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Загрузить мои модели")
                         }
                     }
-                    OutlinedTextField(
-                        value = state.modelName,
-                        onValueChange = viewModel::updateModelName,
-                        label = { Text("ID модели") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
+                }
+
+                state.modelsError?.let { err ->
+                    Text(
+                        text = err,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
                     )
                 }
 
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    state.availableModels.take(8).forEach { preset ->
+                        FilterChip(
+                            selected = state.modelName == preset,
+                            onClick = { viewModel.updateModelName(preset) },
+                            label = { Text(preset) },
+                        )
+                    }
+                }
                 OutlinedTextField(
-                    value = state.baseUrl,
-                    onValueChange = viewModel::updateBaseUrl,
-                    label = { Text("Base URL (опционально для прокси)") },
-                    placeholder = { Text(AiSettings.DEFAULT_BASE_URL) },
+                    value = state.modelName,
+                    onValueChange = viewModel::updateModelName,
+                    label = { Text("ID модели") },
                     singleLine = true,
-                    supportingText = {
-                        Text("Оставь по умолчанию, если пользуешься напрямую или через VPN")
-                    },
                     modifier = Modifier.fillMaxWidth(),
                 )
+            }
 
-                state.testResult?.let { result ->
-                    val isSuccess = result is ConnectionTestResult.Success
-                    val message = when (result) {
-                        is ConnectionTestResult.Success -> result.message
-                        is ConnectionTestResult.Failure -> result.message
-                    }
+            OutlinedTextField(
+                value = state.baseUrl,
+                onValueChange = viewModel::updateBaseUrl,
+                label = { Text("Base URL (опционально для прокси)") },
+                placeholder = { Text(AiSettings.DEFAULT_BASE_URL) },
+                singleLine = true,
+                supportingText = {
+                    Text("Оставь по умолчанию, если пользуешься напрямую или через VPN")
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            state.testResult?.let { result ->
+                val isSuccess = result is ConnectionTestResult.Success
+                val message = when (result) {
+                    is ConnectionTestResult.Success -> result.message
+                    is ConnectionTestResult.Failure -> result.message
+                }
                     Surface(
                         color = if (isSuccess) {
                             MaterialTheme.colorScheme.primaryContainer
@@ -564,23 +504,21 @@ fun SettingsScreen(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                if (state.processingMode == ProcessingMode.GEMINI_API) {
-                    OutlinedButton(
-                        onClick = viewModel::testConnection,
-                        enabled = !state.isTesting && state.apiKey.isNotBlank(),
-                        shape = CircleShape,
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        if (state.isTesting) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text("Проверяю...")
-                        } else {
-                            Text("Проверить")
-                        }
+                OutlinedButton(
+                    onClick = viewModel::testConnection,
+                    enabled = !state.isTesting && state.apiKey.isNotBlank(),
+                    shape = CircleShape,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    if (state.isTesting) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("Проверяю...")
+                    } else {
+                        Text("Проверить")
                     }
                 }
 

@@ -14,8 +14,8 @@ android {
     applicationId = "com.impuls.app"
     minSdk = 26
     targetSdk = 36
-    versionCode = 4
-    versionName = "1.1.2"
+    versionCode = 5
+    versionName = "1.2.0"
   }
 
   signingConfigs {
@@ -98,9 +98,6 @@ dependencies {
   implementation(libs.androidx.work.runtime.ktx)
   implementation(libs.androidx.datastore.preferences)
   implementation(libs.okhttp)
-
-  // On-Device Gemini Nano (Pixel 8 Pro / AICore)
-  implementation(libs.mlkit.genai.prompt)
   // Tooling
   debugImplementation(libs.androidx.compose.ui.tooling)
   // Instrumented tests

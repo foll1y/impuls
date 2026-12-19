@@ -22,7 +22,7 @@ enum class AccentTheme(val labelRu: String) {
 
 enum class ProcessingMode(val labelRu: String) {
     GEMINI_API("Gemini API"),
-    LOCAL_ONLY("Локально (оффлайн)"),
+    LOCAL_FAST("Быстрый локальный"),
 }
 
 data class AiSettings(
@@ -75,9 +75,10 @@ class SettingsRepository(private val context: Context) {
             AccentTheme.valueOf(prefs[Keys.ACCENT_THEME].orEmpty())
         }.getOrDefault(AccentTheme.DYNAMIC)
 
-        val mode = runCatching {
-            ProcessingMode.valueOf(prefs[Keys.PROCESSING_MODE].orEmpty())
-        }.getOrDefault(ProcessingMode.GEMINI_API)
+        val mode = when (prefs[Keys.PROCESSING_MODE]) {
+            ProcessingMode.LOCAL_FAST.name, "LOCAL_ONLY" -> ProcessingMode.LOCAL_FAST
+            else -> ProcessingMode.GEMINI_API
+        }
 
         val models = prefs[Keys.CACHED_MODELS]
             .orEmpty()
