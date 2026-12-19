@@ -2,6 +2,7 @@ package com.impuls.app.ui.editor
 
 import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,6 +33,7 @@ import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.CheckBox
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Event
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Tag
 import androidx.compose.material3.AlertDialog
@@ -60,6 +62,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.impuls.app.data.model.CardStatus
 import com.impuls.app.data.model.CardType
+import com.impuls.app.export.CalendarHelper
 import com.impuls.app.export.MarkdownExporter
 import com.impuls.app.notifications.ReminderScheduler
 import com.impuls.app.ui.components.visual
@@ -249,9 +252,10 @@ fun CardEditorScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     ToolbarPill(
                         label = "Чеклист",
@@ -270,6 +274,15 @@ fun CardEditorScreen(
                         icon = Icons.Rounded.Alarm,
                         active = showReminderPanel || state.remindAtMillis != null,
                         onClick = { showReminderPanel = !showReminderPanel },
+                    )
+                    ToolbarPill(
+                        label = "Календарь",
+                        icon = Icons.Rounded.Event,
+                        active = false,
+                        onClick = {
+                            val intent = CalendarHelper.createInsertEventIntent(viewModel.buildSnapshotCard())
+                            runCatching { context.startActivity(intent) }
+                        },
                     )
                 }
             }

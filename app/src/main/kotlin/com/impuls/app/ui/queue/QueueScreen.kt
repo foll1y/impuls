@@ -20,6 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
@@ -191,10 +192,10 @@ private fun CaptureQueueCard(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Icon(
-                    imageVector = if (capture.inputType == CaptureInputType.AUDIO) {
-                        Icons.Rounded.Mic
-                    } else {
-                        Icons.Rounded.EditNote
+                    imageVector = when (capture.inputType) {
+                        CaptureInputType.AUDIO -> Icons.Rounded.Mic
+                        CaptureInputType.IMAGE -> Icons.Rounded.Image
+                        CaptureInputType.TEXT -> Icons.Rounded.EditNote
                     },
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
@@ -238,6 +239,14 @@ private fun CaptureQueueCard(
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 }
+            }
+
+            if (capture.inputType == CaptureInputType.IMAGE) {
+                Text(
+                    text = "Изображение / скриншот (.jpg)",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
 
             if (!capture.rawText.isNullOrBlank()) {

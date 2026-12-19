@@ -40,6 +40,12 @@ interface ThoughtProcessor {
         now: ZonedDateTime = ZonedDateTime.now(),
     ): ThoughtParseResult
 
+    suspend fun processImage(
+        imageFile: File,
+        caption: String? = null,
+        now: ZonedDateTime = ZonedDateTime.now(),
+    ): ThoughtParseResult
+
     suspend fun testConnection(settings: AiSettings): ConnectionTestResult
 
     suspend fun listAvailableModels(settings: AiSettings): Result<List<String>>

@@ -50,8 +50,8 @@ class GeminiThoughtProcessor(
         val rawModelText = executeWithModelFallback(settings) { model ->
             executeWithThinkingFallback(
                 settings = settings.copy(modelName = model),
-                primaryPayload = buildGeneratePayload(model, prompt, encodedAudio, null, true),
-                fallbackPayloadProvider = { buildGeneratePayload(model, prompt, encodedAudio, null, false) },
+                primaryPayload = buildGeneratePayload(model, prompt, encodedAudio, null, null, true),
+                fallbackPayloadProvider = { buildGeneratePayload(model, prompt, encodedAudio, null, null, false) },
             )
         }
         GeminiResponseParser.parse(rawModelText)
@@ -70,8 +70,32 @@ class GeminiThoughtProcessor(
         val rawModelText = executeWithModelFallback(settings) { model ->
             executeWithThinkingFallback(
                 settings = settings.copy(modelName = model),
-                primaryPayload = buildGeneratePayload(model, prompt, null, trimmed, true),
-                fallbackPayloadProvider = { buildGeneratePayload(model, prompt, null, trimmed, false) },
+                primaryPayload = buildGeneratePayload(model, prompt, null, null, trimmed, true),
+                fallbackPayloadProvider = { buildGeneratePayload(model, prompt, null, null, trimmed, false) },
+            )
+        }
+        GeminiResponseParser.parse(rawModelText)
+    }
+
+    override suspend fun processImage(
+        imageFile: File,
+        caption: String?,
+        now: ZonedDateTime,
+    ): ThoughtParseResult = withContext(Dispatchers.IO) {
+        if (!imageFile.exists() || imageFile.length() == 0L) {
+            throw NonRetryableAiException("Файл изображения не найден или пуст")
+        }
+        val settings = requireConfiguredSettings()
+        val encodedImage = Base64.getEncoder().encodeToString(imageFile.readBytes())
+        val prompt = buildImageSystemPrompt(now)
+        val trimmedCaption = caption?.trim()?.takeIf { it.isNotEmpty() }
+        val rawModelText = executeWithModelFallback(settings) { model ->
+            executeWithThinkingFallback(
+                settings = settings.copy(modelName = model),
+                primaryPayload = buildGeneratePayload(model, prompt, null, encodedImage, trimmedCaption, true),
+                fallbackPayloadProvider = {
+                    buildGeneratePayload(model, prompt, null, encodedImage, trimmedCaption, false)
+                },
             )
         }
         GeminiResponseParser.parse(rawModelText)
@@ -308,10 +332,31 @@ class GeminiThoughtProcessor(
         """.trimIndent()
     }
 
+    private fun buildImageSystemPrompt(now: ZonedDateTime): String {
+        val nowIso = now.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)
+        return """
+            Ты — личный ассистент приложения Impuls для человека с СДВГ.
+            Пользователь прислал фото или скриншот (записка, пост из мессенджера, объявление, список, билет, визитка и т.д.).
+            Извлеки суть изображения и преврати её в 1 или несколько чётких карточек.
+            Текущие дата и время пользователя: $nowIso.
+
+            Правила:
+            1. Выбери type строго из: TASK, IDEA, PLAN, NOTE.
+            2. title — короткий ёмкий заголовок (3–8 слов).
+            3. body — важные детали, ссылки, адреса, телефоны или текст с изображения.
+            4. checklist — если на фото/скриншоте есть список пунктов/покупок/шагов, вынеси их в массив checklist.
+            5. tags — 1–3 коротких тега на русском в нижнем регистре без #.
+            6. remindAtIso — если на изображении есть конкретная дата/время события или дедлайна, верни её в ISO-8601 с часовым поясом пользователя; иначе null.
+            7. transcript — краткое описание содержимого картинки.
+            Отвечай строго валидным JSON по схеме.
+        """.trimIndent()
+    }
+
     private fun buildGeneratePayload(
         modelName: String,
         prompt: String,
         audioBase64: String?,
+        imageBase64: String?,
         rawText: String?,
         includeThinkingConfig: Boolean,
     ): JsonObject = buildJsonObject {
@@ -337,10 +382,23 @@ class GeminiThoughtProcessor(
                                         },
                                     )
                                 }
+                                if (imageBase64 != null) {
+                                    add(
+                                        buildJsonObject {
+                                            put(
+                                                "inline_data",
+                                                buildJsonObject {
+                                                    put("mime_type", "image/jpeg")
+                                                    put("data", imageBase64)
+                                                },
+                                            )
+                                        },
+                                    )
+                                }
                                 if (rawText != null) {
                                     add(
                                         buildJsonObject {
-                                            put("text", "Входящий текст пользователя:\n$rawText")
+                                            put("text", "Комментарий / текст пользователя:\n$rawText")
                                         },
                                     )
                                 }

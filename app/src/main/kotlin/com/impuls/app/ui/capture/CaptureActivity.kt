@@ -5,6 +5,9 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.speech.RecognizerIntent
 import android.widget.Toast
@@ -15,6 +18,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -35,10 +39,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
@@ -61,11 +68,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.impuls.app.ImpulsApplication
 import com.impuls.app.ai.LocalThoughtProcessor
@@ -77,13 +88,18 @@ import com.impuls.app.data.model.ChecklistItem
 import com.impuls.app.data.model.ImpulsCard
 import com.impuls.app.notifications.ReminderScheduler
 import com.impuls.app.ui.theme.ImpulsTheme
+import com.impuls.app.util.ImageCaptureHelper
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 import java.time.ZonedDateTime
 
 enum class CaptureOverlayMode {
     VOICE,
     TEXT_DUMP,
+    PHOTO,
 }
 
 class CaptureActivity : ComponentActivity() {
@@ -96,10 +112,15 @@ class CaptureActivity : ComponentActivity() {
         recorder = AudioRecorder(this)
 
         val app = application as ImpulsApplication
-        val initialMode = if (intent?.getStringExtra(EXTRA_MODE) == MODE_TEXT) {
-            CaptureOverlayMode.TEXT_DUMP
-        } else {
-            CaptureOverlayMode.VOICE
+        val sharedText = extractSharedText(intent)
+        val sharedImageUri = extractSharedImageUri(intent)
+
+        val initialMode = when {
+            sharedImageUri != null -> CaptureOverlayMode.PHOTO
+            !sharedText.isNullOrBlank() -> CaptureOverlayMode.TEXT_DUMP
+            intent?.getStringExtra(EXTRA_MODE) == MODE_TEXT -> CaptureOverlayMode.TEXT_DUMP
+            intent?.getStringExtra(EXTRA_MODE) == MODE_PHOTO -> CaptureOverlayMode.PHOTO
+            else -> CaptureOverlayMode.VOICE
         }
 
         setContent {
@@ -112,6 +133,8 @@ class CaptureActivity : ComponentActivity() {
             ) {
                 CaptureOverlaySheet(
                     initialMode = initialMode,
+                    initialSharedText = sharedText.orEmpty(),
+                    initialSharedImageUri = sharedImageUri,
                     isLocalFastMode = settings.processingMode == ProcessingMode.LOCAL_FAST,
                     recorder = recorder,
                     hasAudioPermission = {
@@ -128,6 +151,11 @@ class CaptureActivity : ComponentActivity() {
                     onSaveTextCloud = { rawText ->
                         app.captureRepository.enqueueText(rawText)
                         Toast.makeText(this, "Текст сохранён в очередь", Toast.LENGTH_SHORT).show()
+                        finish()
+                    },
+                    onSaveImage = { imagePath, caption ->
+                        app.captureRepository.enqueueImage(imagePath, caption)
+                        Toast.makeText(this, "Фото отправлено в очередь на разбор", Toast.LENGTH_SHORT).show()
                         finish()
                     },
                     onParseLocalInstant = { rawText ->
@@ -165,6 +193,25 @@ class CaptureActivity : ComponentActivity() {
         }
     }
 
+    private fun extractSharedText(intent: Intent?): String? {
+        if (intent?.action != Intent.ACTION_SEND) return null
+        if (intent.type?.startsWith("text/") != true) return null
+        val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT)?.trim().orEmpty()
+        val text = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
+        return listOf(subject, text).filter { it.isNotEmpty() }.joinToString("\n").takeIf { it.isNotEmpty() }
+    }
+
+    private fun extractSharedImageUri(intent: Intent?): Uri? {
+        if (intent?.action != Intent.ACTION_SEND) return null
+        if (intent.type?.startsWith("image/") != true) return null
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent.getParcelableExtra(Intent.EXTRA_STREAM)
+        }
+    }
+
     override fun onDestroy() {
         if (::recorder.isInitialized && recorder.isRecording) {
             recorder.cancel()
@@ -176,6 +223,7 @@ class CaptureActivity : ComponentActivity() {
         const val EXTRA_MODE = "capture_mode"
         const val MODE_VOICE = "voice"
         const val MODE_TEXT = "text"
+        const val MODE_PHOTO = "photo"
 
         fun createIntent(context: Context, mode: String = MODE_VOICE): Intent =
             Intent(context, CaptureActivity::class.java).apply {
@@ -188,25 +236,100 @@ class CaptureActivity : ComponentActivity() {
 @Composable
 private fun CaptureOverlaySheet(
     initialMode: CaptureOverlayMode,
+    initialSharedText: String,
+    initialSharedImageUri: Uri?,
     isLocalFastMode: Boolean,
     recorder: AudioRecorder,
     hasAudioPermission: () -> Boolean,
     onSaveAudio: suspend (String) -> Unit,
     onSaveTextCloud: suspend (String) -> Unit,
+    onSaveImage: suspend (String, String?) -> Unit,
     onParseLocalInstant: suspend (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val context = LocalContext.current
     var mode by remember { mutableStateOf(initialMode) }
     var isRecording by remember { mutableStateOf(false) }
     var elapsedSeconds by remember { mutableIntStateOf(0) }
     var amplitude by remember { mutableFloatStateOf(0f) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var permissionDenied by remember { mutableStateOf(false) }
-    var dumpText by remember { mutableStateOf("") }
+    var dumpText by remember { mutableStateOf(initialSharedText) }
+    var photoCaption by remember { mutableStateOf("") }
+    var selectedImagePath by remember { mutableStateOf<String?>(null) }
+    var pendingCameraFile by remember { mutableStateOf<File?>(null) }
     var launchedLocalVoiceOnce by remember { mutableStateOf(false) }
 
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
+
+    // Import shared image URI if launched from Share Sheet
+    LaunchedEffect(initialSharedImageUri) {
+        if (initialSharedImageUri != null) {
+            val saved = withContext(Dispatchers.IO) {
+                ImageCaptureHelper.copyAndCompressUri(context, initialSharedImageUri)
+            }
+            if (saved != null) {
+                selectedImagePath = saved.absolutePath
+            } else {
+                errorMessage = "Не удалось прочитать изображение"
+            }
+        }
+    }
+
+    val galleryLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent(),
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val saved = withContext(Dispatchers.IO) {
+                    ImageCaptureHelper.copyAndCompressUri(context, uri)
+                }
+                if (saved != null) {
+                    selectedImagePath = saved.absolutePath
+                    errorMessage = null
+                } else {
+                    errorMessage = "Не удалось загрузить картинку"
+                }
+            }
+        }
+    }
+
+    val cameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture(),
+    ) { success ->
+        val file = pendingCameraFile
+        pendingCameraFile = null
+        if (success && file != null) {
+            scope.launch {
+                val compressed = withContext(Dispatchers.IO) {
+                    ImageCaptureHelper.compressExistingFile(file)
+                }
+                if (compressed != null) {
+                    selectedImagePath = compressed.absolutePath
+                    errorMessage = null
+                }
+            }
+        } else {
+            file?.delete()
+        }
+    }
+
+    fun launchCamera() {
+        val file = ImageCaptureHelper.createTempCameraFile(context)
+        pendingCameraFile = file
+        val uri = FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            file,
+        )
+        runCatching {
+            cameraLauncher.launch(uri)
+        }.onFailure {
+            file.delete()
+            errorMessage = "Не удалось открыть камеру"
+        }
+    }
 
     val nativeVoiceLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult(),
@@ -359,178 +482,275 @@ private fun CaptureOverlaySheet(
                 ) {
                     Row(
                         modifier = Modifier.padding(4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         ModeSegmentPill(
-                            label = if (isLocalFastMode) "Голос · Локально" else "Голос",
+                            label = "Голос",
                             icon = Icons.Rounded.Mic,
                             selected = mode == CaptureOverlayMode.VOICE,
                             onClick = { mode = CaptureOverlayMode.VOICE },
                         )
                         ModeSegmentPill(
-                            label = "Текст-поток",
+                            label = "Текст",
                             icon = Icons.Rounded.EditNote,
                             selected = mode == CaptureOverlayMode.TEXT_DUMP,
                             onClick = { mode = CaptureOverlayMode.TEXT_DUMP },
                         )
+                        ModeSegmentPill(
+                            label = "Фото",
+                            icon = Icons.Rounded.Image,
+                            selected = mode == CaptureOverlayMode.PHOTO,
+                            onClick = { mode = CaptureOverlayMode.PHOTO },
+                        )
                     }
                 }
 
-                Spacer(Modifier.height(22.dp))
+                Spacer(Modifier.height(20.dp))
 
-                if (mode == CaptureOverlayMode.VOICE) {
-                    val pulseScale by animateFloatAsState(
-                        targetValue = if (isRecording) 1f + (amplitude * 0.38f) else 1f,
-                        label = "micPulse",
-                    )
+                when (mode) {
+                    CaptureOverlayMode.VOICE -> {
+                        val pulseScale by animateFloatAsState(
+                            targetValue = if (isRecording) 1f + (amplitude * 0.38f) else 1f,
+                            label = "micPulse",
+                        )
 
-                    Box(
-                        modifier = Modifier.size(116.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (isRecording) {
-                            Box(
-                                modifier = Modifier
-                                    .size(94.dp)
-                                    .scale(pulseScale)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)),
-                            )
-                        }
                         Box(
-                            modifier = Modifier
-                                .size(70.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (isRecording || isLocalFastMode) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.secondaryContainer
-                                    },
-                                )
-                                .clickable(enabled = isLocalFastMode) { launchNativeVoiceInput() },
+                            modifier = Modifier.size(112.dp),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Icon(
-                                imageVector = if (isRecording || isLocalFastMode) Icons.Rounded.Mic else Icons.Rounded.Stop,
-                                contentDescription = null,
-                                tint = if (isRecording || isLocalFastMode) {
-                                    MaterialTheme.colorScheme.onPrimary
-                                } else {
-                                    MaterialTheme.colorScheme.onSecondaryContainer
-                                },
-                                modifier = Modifier.size(32.dp),
-                            )
-                        }
-                    }
-
-                    if (!isLocalFastMode) {
-                        Spacer(Modifier.height(12.dp))
-                        val barMultipliers = listOf(0.45f, 0.75f, 1.0f, 0.65f, 0.95f, 0.7f, 0.4f)
-                        Row(
-                            modifier = Modifier.height(28.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            barMultipliers.forEach { mult ->
-                                val targetHeight = if (isRecording) {
-                                    (8f + (amplitude * 20f * mult) + (mult * 4f)).coerceIn(6f, 28f)
-                                } else {
-                                    6f
-                                }
-                                val barHeight by animateDpAsState(
-                                    targetValue = targetHeight.dp,
-                                    label = "waveBar",
-                                )
+                            if (isRecording) {
                                 Box(
                                     modifier = Modifier
-                                        .width(4.dp)
-                                        .height(barHeight)
+                                        .size(92.dp)
+                                        .scale(pulseScale)
                                         .clip(CircleShape)
-                                        .background(MaterialTheme.colorScheme.primary),
+                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)),
                                 )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(68.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (isRecording || isLocalFastMode) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.secondaryContainer
+                                        },
+                                    )
+                                    .clickable(enabled = isLocalFastMode) { launchNativeVoiceInput() },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = if (isRecording || isLocalFastMode) Icons.Rounded.Mic else Icons.Rounded.Stop,
+                                    contentDescription = null,
+                                    tint = if (isRecording || isLocalFastMode) {
+                                        MaterialTheme.colorScheme.onPrimary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSecondaryContainer
+                                    },
+                                    modifier = Modifier.size(30.dp),
+                                )
+                            }
+                        }
+
+                        if (!isLocalFastMode) {
+                            Spacer(Modifier.height(10.dp))
+                            val barMultipliers = listOf(0.45f, 0.75f, 1.0f, 0.65f, 0.95f, 0.7f, 0.4f)
+                            Row(
+                                modifier = Modifier.height(26.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                barMultipliers.forEach { mult ->
+                                    val targetHeight = if (isRecording) {
+                                        (8f + (amplitude * 18f * mult) + (mult * 4f)).coerceIn(6f, 26f)
+                                    } else {
+                                        6f
+                                    }
+                                    val barHeight by animateDpAsState(
+                                        targetValue = targetHeight.dp,
+                                        label = "waveBar",
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .width(4.dp)
+                                            .height(barHeight)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.primary),
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(Modifier.height(12.dp))
+
+                        Text(
+                            text = when {
+                                permissionDenied -> "Нужен доступ к микрофону"
+                                errorMessage != null -> errorMessage!!
+                                isLocalFastMode -> "Быстрый локальный ввод"
+                                isRecording -> "Слушаю · ${formatDuration(elapsedSeconds)}"
+                                else -> "Нажми «Начать»"
+                            },
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+
+                        Spacer(Modifier.height(6.dp))
+
+                        Text(
+                            text = if (isLocalFastMode) {
+                                "Системный голосовой ввод → мгновенная нарезка на карточки"
+                            } else {
+                                "Говори как есть — без сети запись подождёт в очереди"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+
+                        Spacer(Modifier.height(22.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            FilledTonalButton(
+                                onClick = onDismiss,
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(50.dp),
+                            ) {
+                                Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Отмена")
+                            }
+
+                            if (isLocalFastMode) {
+                                Button(
+                                    onClick = { launchNativeVoiceInput() },
+                                    shape = CircleShape,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(50.dp),
+                                ) {
+                                    Icon(Icons.Rounded.Mic, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Диктовать")
+                                }
+                            } else if (permissionDenied) {
+                                Button(
+                                    onClick = { permissionLauncher.launch(Manifest.permission.RECORD_AUDIO) },
+                                    shape = CircleShape,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(50.dp),
+                                ) {
+                                    Text("Разрешить")
+                                }
+                            } else if (isRecording) {
+                                Button(
+                                    onClick = {
+                                        isRecording = false
+                                        val savedFile = recorder.stop()
+                                        if (savedFile != null) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            scope.launch { onSaveAudio(savedFile.absolutePath) }
+                                        } else {
+                                            errorMessage = "Запись слишком короткая, попробуй ещё раз"
+                                        }
+                                    },
+                                    shape = CircleShape,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(50.dp),
+                                ) {
+                                    Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Готово")
+                                }
+                            } else {
+                                Button(
+                                    onClick = { startCloudAudioRecording() },
+                                    shape = CircleShape,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(50.dp),
+                                ) {
+                                    Icon(Icons.Rounded.Mic, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Начать")
+                                }
                             }
                         }
                     }
 
-                    Spacer(Modifier.height(14.dp))
-
-                    Text(
-                        text = when {
-                            permissionDenied -> "Нужен доступ к микрофону"
-                            errorMessage != null -> errorMessage!!
-                            isLocalFastMode -> "Быстрый локальный ввод"
-                            isRecording -> "Слушаю · ${formatDuration(elapsedSeconds)}"
-                            else -> "Нажми «Начать»"
-                        },
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                    )
-
-                    Spacer(Modifier.height(6.dp))
-
-                    Text(
-                        text = if (isLocalFastMode) {
-                            "Системный голосовой ввод → мгновенная нарезка на карточки"
-                        } else {
-                            "Говори как есть — без сети запись подождёт в очереди"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-
-                    Spacer(Modifier.height(24.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        FilledTonalButton(
-                            onClick = onDismiss,
-                            shape = CircleShape,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(50.dp),
+                    CaptureOverlayMode.TEXT_DUMP -> {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            shape = RoundedCornerShape(22.dp),
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Отмена")
-                        }
-
-                        if (isLocalFastMode) {
-                            Button(
-                                onClick = { launchNativeVoiceInput() },
-                                shape = CircleShape,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(50.dp),
-                            ) {
-                                Icon(Icons.Rounded.Mic, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Диктовать")
-                            }
-                        } else if (permissionDenied) {
-                            Button(
-                                onClick = { permissionLauncher.launch(Manifest.permission.RECORD_AUDIO) },
-                                shape = CircleShape,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(50.dp),
-                            ) {
-                                Text("Разрешить")
-                            }
-                        } else if (isRecording) {
-                            Button(
-                                onClick = {
-                                    isRecording = false
-                                    val savedFile = recorder.stop()
-                                    if (savedFile != null) {
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        scope.launch { onSaveAudio(savedFile.absolutePath) }
-                                    } else {
-                                        errorMessage = "Запись слишком короткая, попробуй ещё раз"
+                            BasicTextField(
+                                value = dumpText,
+                                onValueChange = { dumpText = it },
+                                textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                ),
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                minLines = 4,
+                                maxLines = 8,
+                                decorationBox = { inner ->
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(16.dp),
+                                    ) {
+                                        if (dumpText.isEmpty()) {
+                                            Text(
+                                                text = "Выгрузи поток мыслей или вставь пост — Impuls сам нарежет на карточки...",
+                                                style = MaterialTheme.typography.bodyLarge,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                                            )
+                                        }
+                                        inner()
                                     }
                                 },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+
+                        Spacer(Modifier.height(18.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            FilledTonalButton(
+                                onClick = onDismiss,
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(50.dp),
+                            ) {
+                                Text("Отмена")
+                            }
+                            Button(
+                                onClick = {
+                                    val text = dumpText.trim()
+                                    if (text.isNotEmpty()) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        scope.launch {
+                                            if (isLocalFastMode) {
+                                                onParseLocalInstant(text)
+                                            } else {
+                                                onSaveTextCloud(text)
+                                            }
+                                        }
+                                    }
+                                },
+                                enabled = dumpText.isNotBlank(),
                                 shape = CircleShape,
                                 modifier = Modifier
                                     .weight(1f)
@@ -538,95 +758,135 @@ private fun CaptureOverlaySheet(
                             ) {
                                 Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Готово")
+                                Text(if (isLocalFastMode) "Разобрать" else "В очередь")
                             }
+                        }
+                    }
+
+                    CaptureOverlayMode.PHOTO -> {
+                        val previewBitmap = remember(selectedImagePath) {
+                            selectedImagePath?.let { path ->
+                                runCatching { BitmapFactory.decodeFile(path)?.asImageBitmap() }.getOrNull()
+                            }
+                        }
+
+                        if (previewBitmap != null) {
+                            Image(
+                                bitmap = previewBitmap,
+                                contentDescription = "Выбранное фото",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(170.dp)
+                                    .clip(RoundedCornerShape(20.dp)),
+                            )
+                            Spacer(Modifier.height(12.dp))
                         } else {
-                            Button(
-                                onClick = { startCloudAudioRecording() },
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                FilledTonalButton(
+                                    onClick = { launchCamera() },
+                                    shape = RoundedCornerShape(20.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(64.dp),
+                                ) {
+                                    Icon(Icons.Rounded.CameraAlt, contentDescription = null, modifier = Modifier.size(20.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Камера")
+                                }
+                                FilledTonalButton(
+                                    onClick = { galleryLauncher.launch("image/*") },
+                                    shape = RoundedCornerShape(20.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(64.dp),
+                                ) {
+                                    Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, modifier = Modifier.size(20.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Галерея")
+                                }
+                            }
+                            Spacer(Modifier.height(12.dp))
+                        }
+
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            shape = RoundedCornerShape(18.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            BasicTextField(
+                                value = photoCaption,
+                                onValueChange = { photoCaption = it },
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                ),
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                singleLine = true,
+                                decorationBox = { inner ->
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    ) {
+                                        if (photoCaption.isEmpty()) {
+                                            Text(
+                                                text = "Комментарий к фото (необязательно)...",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                                            )
+                                        }
+                                        inner()
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+
+                        errorMessage?.let { err ->
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = err,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+
+                        Spacer(Modifier.height(16.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            FilledTonalButton(
+                                onClick = onDismiss,
                                 shape = CircleShape,
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(50.dp),
                             ) {
-                                Icon(Icons.Rounded.Mic, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Начать")
+                                Text("Отмена")
                             }
-                        }
-                    }
-                } else {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        shape = RoundedCornerShape(22.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        BasicTextField(
-                            value = dumpText,
-                            onValueChange = { dumpText = it },
-                            textStyle = MaterialTheme.typography.bodyLarge.copy(
-                                color = MaterialTheme.colorScheme.onSurface,
-                            ),
-                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                            minLines = 4,
-                            maxLines = 8,
-                            decorationBox = { inner ->
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(16.dp),
-                                ) {
-                                    if (dumpText.isEmpty()) {
-                                        Text(
-                                            text = "Выгрузи поток мыслей как есть — Impuls сам нарежет на дела, идеи и планы...",
-                                            style = MaterialTheme.typography.bodyLarge,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-                                        )
+                            Button(
+                                onClick = {
+                                    val path = selectedImagePath
+                                    if (path != null) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        scope.launch { onSaveImage(path, photoCaption) }
                                     }
-                                    inner()
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-
-                    Spacer(Modifier.height(18.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        FilledTonalButton(
-                            onClick = onDismiss,
-                            shape = CircleShape,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(50.dp),
-                        ) {
-                            Text("Отмена")
-                        }
-                        Button(
-                            onClick = {
-                                val text = dumpText.trim()
-                                if (text.isNotEmpty()) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    scope.launch {
-                                        if (isLocalFastMode) {
-                                            onParseLocalInstant(text)
-                                        } else {
-                                            onSaveTextCloud(text)
-                                        }
-                                    }
-                                }
-                            },
-                            enabled = dumpText.isNotBlank(),
-                            shape = CircleShape,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(50.dp),
-                        ) {
-                            Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(if (isLocalFastMode) "Разобрать" else "В очередь")
+                                },
+                                enabled = selectedImagePath != null,
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(50.dp),
+                            ) {
+                                Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("В очередь")
+                            }
                         }
                     }
                 }
@@ -659,14 +919,14 @@ private fun ModeSegmentPill(
         },
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
-            Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(16.dp))
+            Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(15.dp))
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelLarge,
+                style = MaterialTheme.typography.labelMedium,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             )
         }

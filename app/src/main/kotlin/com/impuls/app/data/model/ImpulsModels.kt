@@ -20,6 +20,7 @@ enum class CardStatus(val labelRu: String) {
 enum class CaptureInputType {
     AUDIO,
     TEXT,
+    IMAGE,
 }
 
 enum class CaptureStatus {
@@ -55,6 +56,7 @@ data class ThoughtCapture(
     val id: Long = 0L,
     val inputType: CaptureInputType,
     val audioFilePath: String? = null,
+    val imageFilePath: String? = null,
     val rawText: String? = null,
     val status: CaptureStatus = CaptureStatus.PENDING,
     val errorMessage: String? = null,

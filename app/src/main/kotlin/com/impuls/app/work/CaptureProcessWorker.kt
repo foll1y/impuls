@@ -85,6 +85,11 @@ class CaptureProcessWorker(
                         val text = capture.rawText.orEmpty()
                         processor.processText(text, now)
                     }
+                    CaptureInputType.IMAGE -> {
+                        val path = capture.imageFilePath
+                            ?: throw NonRetryableAiException("Путь к изображению отсутствует")
+                        processor.processImage(File(path), capture.rawText, now)
+                    }
                 }
 
                 parseResult.cards.forEach { parsed ->

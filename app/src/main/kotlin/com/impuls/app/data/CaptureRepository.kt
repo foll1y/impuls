@@ -15,6 +15,7 @@ interface CaptureRepository {
     fun observeActiveQueueCount(): Flow<Int>
     suspend fun enqueueAudio(audioFilePath: String): Long
     suspend fun enqueueText(rawText: String): Long
+    suspend fun enqueueImage(imageFilePath: String, caption: String? = null): Long
     suspend fun markStatus(id: Long, status: CaptureStatus, errorMessage: String? = null)
     suspend fun retryCapture(id: Long)
     suspend fun retryAllFailed()
@@ -57,6 +58,19 @@ class RoomCaptureRepository(
         return id
     }
 
+    override suspend fun enqueueImage(imageFilePath: String, caption: String?): Long {
+        val capture = ThoughtCapture(
+            inputType = CaptureInputType.IMAGE,
+            imageFilePath = imageFilePath,
+            rawText = caption?.trim()?.takeIf { it.isNotEmpty() },
+            status = CaptureStatus.PENDING,
+            createdAtMillis = System.currentTimeMillis(),
+        )
+        val id = captureDao.insert(capture.toEntity())
+        onScheduleProcessing()
+        return id
+    }
+
     override suspend fun markStatus(id: Long, status: CaptureStatus, errorMessage: String?) {
         captureDao.updateStatus(id, status.name, errorMessage)
     }
@@ -79,6 +93,9 @@ class RoomCaptureRepository(
         val existing = captureDao.getById(id)
         captureDao.deleteById(id)
         existing?.audioFilePath?.let { path ->
+            runCatching { File(path).delete() }
+        }
+        existing?.imageFilePath?.let { path ->
             runCatching { File(path).delete() }
         }
     }

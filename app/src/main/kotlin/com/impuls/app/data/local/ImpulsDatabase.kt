@@ -12,7 +12,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         CardEntity::class,
         CaptureEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 abstract class ImpulsDatabase : RoomDatabase() {
@@ -31,6 +31,12 @@ abstract class ImpulsDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE captures ADD COLUMN imageFilePath TEXT")
+            }
+        }
+
         fun getInstance(context: Context): ImpulsDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -38,7 +44,7 @@ abstract class ImpulsDatabase : RoomDatabase() {
                     ImpulsDatabase::class.java,
                     "impuls.db",
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { instance = it }
             }
