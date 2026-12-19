@@ -7,6 +7,8 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.speech.RecognitionListener
+import android.speech.RecognitionSupport
+import android.speech.RecognitionSupportCallback
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.widget.Toast
@@ -195,6 +197,84 @@ private fun CaptureOverlaySheet(
         speechRecognizer = null
     }
 
+    fun launchRecognizer(useOnDevice: Boolean, preferOffline: Boolean) {
+        stopLocalSpeech()
+        liveTranscript = ""
+        val sr = if (useOnDevice && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+        } else {
+            SpeechRecognizer.createSpeechRecognizer(context)
+        }
+        sr.setRecognitionListener(
+            object : RecognitionListener {
+                override fun onReadyForSpeech(params: Bundle?) {}
+                override fun onBeginningOfSpeech() {}
+                override fun onRmsChanged(rmsdB: Float) {
+                    amplitude = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
+                }
+                override fun onBufferReceived(buffer: ByteArray?) {}
+                override fun onEndOfSpeech() {
+                    isRecording = false
+                }
+                override fun onError(error: Int) {
+                    if (useOnDevice && (error == SpeechRecognizer.ERROR_NO_MATCH ||
+                            error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED ||
+                            error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE) &&
+                        liveTranscript.isBlank() &&
+                        SpeechRecognizer.isRecognitionAvailable(context)
+                    ) {
+                        // Fallback to standard recognizer if on-device ru-RU failed
+                        launchRecognizer(useOnDevice = false, preferOffline = false)
+                        return
+                    }
+                    isRecording = false
+                    if (liveTranscript.isBlank()) {
+                        errorMessage = when (error) {
+                            SpeechRecognizer.ERROR_NO_MATCH -> "Речь не расслышана — попробуй говорить чуть громче"
+                            SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Ничего не услышал — нажми «Начать»"
+                            SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
+                                "Для распознавания нужен скачанный русский оффлайн-пакет или сеть"
+                            else -> "Ошибка распознавания (код $error), попробуй ещё раз"
+                        }
+                    }
+                }
+                override fun onResults(results: Bundle?) {
+                    val text = results
+                        ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        ?.firstOrNull()
+                        ?.trim()
+                        .orEmpty()
+                    if (text.isNotEmpty()) liveTranscript = text
+                    isRecording = false
+                }
+                override fun onPartialResults(partialResults: Bundle?) {
+                    val partial = partialResults
+                        ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        ?.firstOrNull()
+                        ?.trim()
+                        .orEmpty()
+                    if (partial.isNotEmpty()) liveTranscript = partial
+                }
+                override fun onEvent(eventType: Int, params: Bundle?) {}
+            },
+        )
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 3000L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 3000L)
+            if (preferOffline) {
+                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+            }
+        }
+        speechRecognizer = sr
+        isRecording = true
+        elapsedSeconds = 0
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        sr.startListening(intent)
+    }
+
     fun startRecording() {
         errorMessage = null
         val canOnDevice = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
@@ -202,61 +282,49 @@ private fun CaptureOverlaySheet(
         val canStandard = SpeechRecognizer.isRecognitionAvailable(context)
 
         if (isLocalMode && (canOnDevice || canStandard)) {
-            stopLocalSpeech()
-            liveTranscript = ""
-            val sr = if (canOnDevice && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
-            } else {
-                SpeechRecognizer.createSpeechRecognizer(context)
-            }
-            sr.setRecognitionListener(
-                object : RecognitionListener {
-                    override fun onReadyForSpeech(params: Bundle?) {}
-                    override fun onBeginningOfSpeech() {}
-                    override fun onRmsChanged(rmsdB: Float) {
-                        amplitude = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
-                    }
-                    override fun onBufferReceived(buffer: ByteArray?) {}
-                    override fun onEndOfSpeech() {
-                        isRecording = false
-                    }
-                    override fun onError(error: Int) {
-                        isRecording = false
-                        if (liveTranscript.isBlank()) {
-                            errorMessage = "Речь не распознана (код $error), попробуй ещё раз"
+            if (canOnDevice && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val probe = SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+                val probeIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
+                }
+                probe.checkRecognitionSupport(
+                    probeIntent,
+                    ContextCompat.getMainExecutor(context),
+                    object : RecognitionSupportCallback {
+                        override fun onSupportResult(recognitionSupport: RecognitionSupport) {
+                            val installedRu = recognitionSupport.installedOnDeviceLanguages.any {
+                                it.startsWith("ru", ignoreCase = true)
+                            }
+                            if (installedRu) {
+                                probe.destroy()
+                                launchRecognizer(useOnDevice = true, preferOffline = true)
+                            } else {
+                                val downloadableRu = recognitionSupport.supportedOnDeviceLanguages.any {
+                                    it.startsWith("ru", ignoreCase = true)
+                                }
+                                if (downloadableRu) {
+                                    runCatching { probe.triggerModelDownload(probeIntent) }
+                                }
+                                probe.destroy()
+                                launchRecognizer(
+                                    useOnDevice = !canStandard,
+                                    preferOffline = false,
+                                )
+                            }
                         }
-                    }
-                    override fun onResults(results: Bundle?) {
-                        val text = results
-                            ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                            ?.firstOrNull()
-                            ?.trim()
-                            .orEmpty()
-                        if (text.isNotEmpty()) liveTranscript = text
-                        isRecording = false
-                    }
-                    override fun onPartialResults(partialResults: Bundle?) {
-                        val partial = partialResults
-                            ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                            ?.firstOrNull()
-                            ?.trim()
-                            .orEmpty()
-                        if (partial.isNotEmpty()) liveTranscript = partial
-                    }
-                    override fun onEvent(eventType: Int, params: Bundle?) {}
-                },
-            )
-            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
-                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+
+                        override fun onError(error: Int) {
+                            probe.destroy()
+                            launchRecognizer(
+                                useOnDevice = !canStandard,
+                                preferOffline = false,
+                            )
+                        }
+                    },
+                )
+            } else {
+                launchRecognizer(useOnDevice = canOnDevice, preferOffline = canOnDevice)
             }
-            speechRecognizer = sr
-            isRecording = true
-            elapsedSeconds = 0
-            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-            sr.startListening(intent)
         } else {
             runCatching {
                 recorder.start()
