@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
@@ -196,10 +197,18 @@ private fun CaptureOverlaySheet(
 
     fun startRecording() {
         errorMessage = null
-        if (isLocalMode && SpeechRecognizer.isRecognitionAvailable(context)) {
+        val canOnDevice = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
+        val canStandard = SpeechRecognizer.isRecognitionAvailable(context)
+
+        if (isLocalMode && (canOnDevice || canStandard)) {
             stopLocalSpeech()
             liveTranscript = ""
-            val sr = SpeechRecognizer.createSpeechRecognizer(context)
+            val sr = if (canOnDevice && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+            } else {
+                SpeechRecognizer.createSpeechRecognizer(context)
+            }
             sr.setRecognitionListener(
                 object : RecognitionListener {
                     override fun onReadyForSpeech(params: Bundle?) {}

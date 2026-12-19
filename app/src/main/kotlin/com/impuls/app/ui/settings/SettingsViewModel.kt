@@ -35,6 +35,7 @@ data class SettingsUiState(
     val isLoadingModels: Boolean = false,
     val modelsError: String? = null,
     val nanoStatus: NanoModelStatus? = null,
+    val nanoStatusDetail: String? = null,
     val nanoDownloadProgress: String? = null,
     val isCheckingNano: Boolean = false,
     val isTesting: Boolean = false,
@@ -101,8 +102,14 @@ class SettingsViewModel(
     fun refreshNanoStatus() {
         viewModelScope.launch {
             _uiState.update { it.copy(isCheckingNano = true) }
-            val status = geminiNanoProcessor.checkStatus()
-            _uiState.update { it.copy(isCheckingNano = false, nanoStatus = status) }
+            val info = geminiNanoProcessor.checkStatus()
+            _uiState.update {
+                it.copy(
+                    isCheckingNano = false,
+                    nanoStatus = info.status,
+                    nanoStatusDetail = info.detail,
+                )
+            }
         }
     }
 

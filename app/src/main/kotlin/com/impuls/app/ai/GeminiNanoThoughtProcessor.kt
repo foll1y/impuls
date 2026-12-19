@@ -18,22 +18,36 @@ enum class NanoModelStatus(val labelRu: String) {
     UNAVAILABLE("Недоступен (работает быстрый локальный парсер)"),
 }
 
+data class NanoStatusInfo(
+    val status: NanoModelStatus,
+    val detail: String? = null,
+)
+
 class GeminiNanoThoughtProcessor {
 
-    suspend fun checkStatus(): NanoModelStatus = withContext(Dispatchers.IO) {
-        runCatching {
+    suspend fun checkStatus(): NanoStatusInfo = withContext(Dispatchers.IO) {
+        try {
             val client = Generation.getClient()
             try {
-                when (client.checkStatus()) {
-                    FeatureStatus.AVAILABLE -> NanoModelStatus.AVAILABLE
-                    FeatureStatus.DOWNLOADABLE -> NanoModelStatus.DOWNLOADABLE
-                    FeatureStatus.DOWNLOADING -> NanoModelStatus.DOWNLOADING
-                    else -> NanoModelStatus.UNAVAILABLE
+                val rawStatus = client.checkStatus()
+                when (rawStatus) {
+                    FeatureStatus.AVAILABLE -> NanoStatusInfo(NanoModelStatus.AVAILABLE)
+                    FeatureStatus.DOWNLOADABLE -> NanoStatusInfo(NanoModelStatus.DOWNLOADABLE)
+                    FeatureStatus.DOWNLOADING -> NanoStatusInfo(NanoModelStatus.DOWNLOADING)
+                    else -> NanoStatusInfo(
+                        status = NanoModelStatus.UNAVAILABLE,
+                        detail = "AICore status code: $rawStatus",
+                    )
                 }
             } finally {
                 runCatching { client.close() }
             }
-        }.getOrDefault(NanoModelStatus.UNAVAILABLE)
+        } catch (e: Throwable) {
+            NanoStatusInfo(
+                status = NanoModelStatus.UNAVAILABLE,
+                detail = "${e.javaClass.simpleName}: ${e.localizedMessage ?: "нет деталей"}",
+            )
+        }
     }
 
     fun downloadModel(): Flow<String> = flow {

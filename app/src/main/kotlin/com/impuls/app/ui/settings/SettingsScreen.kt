@@ -325,6 +325,13 @@ fun SettingsScreen(
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.Medium,
                                 )
+                                state.nanoStatusDetail?.let { detail ->
+                                    Text(
+                                        text = detail,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                                 state.nanoDownloadProgress?.let { progress ->
                                     Text(
                                         text = progress,
