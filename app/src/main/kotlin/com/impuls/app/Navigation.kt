@@ -1,10 +1,13 @@
 package com.impuls.app
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
+import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
 import com.impuls.app.ui.capture.CaptureActivity
 import com.impuls.app.ui.editor.CardEditorScreen
@@ -17,14 +20,32 @@ import com.impuls.app.ui.settings.SettingsScreen
 import com.impuls.app.ui.settings.SettingsViewModel
 
 @Composable
-fun MainNavigation() {
+fun MainNavigation(
+    pendingCardId: Long? = null,
+    onConsumePendingCardId: () -> Unit = {},
+) {
     val context = LocalContext.current
     val app = context.applicationContext as ImpulsApplication
     val backStack = rememberNavBackStack(FeedRoute)
 
+    LaunchedEffect(pendingCardId) {
+        val cardId = pendingCardId
+        if (cardId != null && cardId > 0L) {
+            val top = backStack.lastOrNull()
+            if (top !is EditorRoute || top.cardId != cardId) {
+                backStack.add(EditorRoute(cardId = cardId))
+            }
+            onConsumePendingCardId()
+        }
+    }
+
     NavDisplay(
         backStack = backStack,
         onBack = { backStack.removeLastOrNull() },
+        entryDecorators = listOf(
+            rememberSaveableStateHolderNavEntryDecorator(),
+            rememberViewModelStoreNavEntryDecorator(),
+        ),
         entryProvider = entryProvider {
             entry<FeedRoute> {
                 val vm: FeedViewModel = viewModel(
@@ -45,7 +66,6 @@ fun MainNavigation() {
             }
             entry<EditorRoute> { route ->
                 val vm: CardEditorViewModel = viewModel(
-                    key = "editor_${route.cardId ?: "new"}",
                     factory = CardEditorViewModel.factory(app.cardRepository, route.cardId),
                 )
                 CardEditorScreen(

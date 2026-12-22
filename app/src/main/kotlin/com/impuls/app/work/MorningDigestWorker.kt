@@ -22,6 +22,7 @@ object MorningDigestScheduler {
         enabled: Boolean,
         hour: Int,
         minute: Int,
+        preserveExisting: Boolean = false,
     ) {
         val workManager = WorkManager.getInstance(context.applicationContext)
         if (!enabled) {
@@ -39,9 +40,15 @@ object MorningDigestScheduler {
             .setInitialDelay(delayMillis, TimeUnit.MILLISECONDS)
             .build()
 
+        val policy = if (preserveExisting) {
+            ExistingPeriodicWorkPolicy.KEEP
+        } else {
+            ExistingPeriodicWorkPolicy.UPDATE
+        }
+
         workManager.enqueueUniquePeriodicWork(
             UNIQUE_DIGEST_WORK,
-            ExistingPeriodicWorkPolicy.UPDATE,
+            policy,
             request,
         )
     }

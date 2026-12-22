@@ -59,6 +59,15 @@ interface CaptureDao {
     @Query("UPDATE captures SET status = 'PENDING', errorMessage = NULL WHERE status = 'FAILED'")
     suspend fun resetAllFailedToPending()
 
+    @Query("UPDATE captures SET status = 'PENDING', errorMessage = NULL WHERE status = 'PROCESSING'")
+    suspend fun resetStuckProcessingToPending()
+
+    @Query("SELECT * FROM captures WHERE status = 'DONE' AND createdAtMillis < :cutoffMillis")
+    suspend fun getOldDoneCaptures(cutoffMillis: Long): List<CaptureEntity>
+
+    @Query("DELETE FROM captures WHERE status = 'DONE' AND createdAtMillis < :cutoffMillis")
+    suspend fun deleteOldDoneCaptures(cutoffMillis: Long)
+
     @Query("DELETE FROM captures WHERE id = :id")
     suspend fun deleteById(id: Long)
 }

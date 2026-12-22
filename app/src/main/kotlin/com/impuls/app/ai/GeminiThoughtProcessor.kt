@@ -375,7 +375,7 @@ class GeminiThoughtProcessor(
                                             put(
                                                 "inline_data",
                                                 buildJsonObject {
-                                                    put("mime_type", "audio/aac")
+                                                    put("mime_type", "audio/mp4")
                                                     put("data", audioBase64)
                                                 },
                                             )
@@ -412,7 +412,7 @@ class GeminiThoughtProcessor(
             "generationConfig",
             buildJsonObject {
                 put("temperature", 0.1)
-                put("maxOutputTokens", 1024)
+                put("maxOutputTokens", 8192)
                 put("responseMimeType", "application/json")
                 put("responseSchema", responseSchema())
                 if (includeThinkingConfig) {

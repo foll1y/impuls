@@ -1,6 +1,7 @@
 package com.impuls.app.notifications
 
 import android.Manifest
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -18,7 +19,9 @@ import com.impuls.app.data.model.ImpulsCard
 object ImpulsNotifications {
     const val CHANNEL_REMINDERS = "impuls_reminders"
     const val CHANNEL_DIGEST = "impuls_digest"
+    const val CHANNEL_SYNC = "impuls_sync"
     const val DIGEST_NOTIFICATION_ID = 900_001
+    const val SYNC_NOTIFICATION_ID = 900_002
 
     fun ensureChannels(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
@@ -39,8 +42,28 @@ object ImpulsNotifications {
             description = "Короткая утренняя сводка активных дел и входящих"
         }
 
+        val syncChannel = NotificationChannel(
+            CHANNEL_SYNC,
+            "Фоновый разбор мыслей",
+            NotificationManager.IMPORTANCE_LOW,
+        ).apply {
+            description = "Служебное уведомление при обработке очереди мыслей"
+        }
+
         manager.createNotificationChannel(reminderChannel)
         manager.createNotificationChannel(digestChannel)
+        manager.createNotificationChannel(syncChannel)
+    }
+
+    fun buildSyncNotification(context: Context): Notification {
+        ensureChannels(context)
+        return NotificationCompat.Builder(context, CHANNEL_SYNC)
+            .setSmallIcon(R.drawable.ic_mic_tile)
+            .setContentTitle("Impuls")
+            .setContentText("Разбираю очередь мыслей…")
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setOngoing(true)
+            .build()
     }
 
     fun hasNotificationPermission(context: Context): Boolean {
@@ -59,7 +82,8 @@ object ImpulsNotifications {
         ensureChannels(context)
 
         val openIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(MainActivity.EXTRA_OPEN_CARD_ID, card.id)
         }
         val contentPendingIntent = PendingIntent.getActivity(
             context,
@@ -120,7 +144,7 @@ object ImpulsNotifications {
         ensureChannels(context)
 
         val openIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
         }
         val contentPendingIntent = PendingIntent.getActivity(
             context,

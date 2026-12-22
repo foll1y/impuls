@@ -13,11 +13,29 @@ import com.impuls.app.notifications.ImpulsNotifications
 import com.impuls.app.sync.CloudSyncEngine
 import com.impuls.app.sync.NoOpCloudSyncEngine
 import com.impuls.app.work.CaptureQueueScheduler
+import com.impuls.app.work.MorningDigestScheduler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 class ImpulsApplication : Application() {
+
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     override fun onCreate() {
         super.onCreate()
         ImpulsNotifications.ensureChannels(this)
+        appScope.launch {
+            val settings = settingsRepository.getSettings()
+            MorningDigestScheduler.updateSchedule(
+                context = this@ImpulsApplication,
+                enabled = settings.digestEnabled,
+                hour = settings.digestHour,
+                minute = settings.digestMinute,
+                preserveExisting = true,
+            )
+        }
     }
 
     val database: ImpulsDatabase by lazy { ImpulsDatabase.getInstance(this) }

@@ -13,7 +13,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         CaptureEntity::class,
     ],
     version = 3,
-    exportSchema = false,
+    exportSchema = true,
 )
 abstract class ImpulsDatabase : RoomDatabase() {
     abstract fun cardDao(): CardDao

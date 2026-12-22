@@ -92,12 +92,6 @@ class FeedViewModel(
         }
     }
 
-    fun toggleChecklistItem(cardId: Long, itemId: String) {
-        viewModelScope.launch {
-            repository.toggleChecklistItem(cardId, itemId)
-        }
-    }
-
     companion object {
         fun filterCards(
             cards: List<ImpulsCard>,

@@ -1,6 +1,7 @@
 package com.impuls.app.ui.editor
 
 import android.content.Intent
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -38,6 +39,9 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Tag
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -46,6 +50,9 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -67,14 +74,17 @@ import com.impuls.app.export.MarkdownExporter
 import com.impuls.app.notifications.ReminderScheduler
 import com.impuls.app.ui.components.visual
 import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
 import java.time.ZoneId
+import java.time.ZoneOffset
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 
 private val reminderDateFormatter: DateTimeFormatter =
     DateTimeFormatter.ofPattern("dd.MM, HH:mm").withZone(ZoneId.systemDefault())
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun CardEditorScreen(
     viewModel: CardEditorViewModel,
@@ -83,13 +93,124 @@ fun CardEditorScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
+    var isClosing by remember { mutableStateOf(false) }
     var showDeleteDialog by remember { mutableStateOf(false) }
     var showChecklistPanel by remember { mutableStateOf(false) }
     var showTagsPanel by remember { mutableStateOf(false) }
     var showReminderPanel by remember { mutableStateOf(false) }
+    var showDatePicker by remember { mutableStateOf(false) }
+    var showTimePicker by remember { mutableStateOf(false) }
+    var pickedDate by remember { mutableStateOf<LocalDate?>(null) }
 
     val checklistVisible = showChecklistPanel || state.checklist.isNotEmpty()
     val tagsVisible = showTagsPanel || state.tags.isNotEmpty()
+
+    fun finishAndSave() {
+        if (isClosing) return
+        isClosing = true
+        if (state.canSave) {
+            viewModel.save { savedId, remindAt ->
+                if (remindAt != null) {
+                    ReminderScheduler.scheduleCardReminder(context, savedId, remindAt)
+                } else {
+                    ReminderScheduler.cancelCardReminder(context, savedId)
+                }
+                onBack()
+            }
+        } else {
+            onBack()
+        }
+    }
+
+    BackHandler(enabled = !isClosing) {
+        finishAndSave()
+    }
+
+    if (showDatePicker) {
+        val initialDateMillis = remember(state.remindAtMillis) {
+            val baseDate = state.remindAtMillis
+                ?.let { Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).toLocalDate() }
+                ?: LocalDate.now()
+            baseDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        }
+        val datePickerState = rememberDatePickerState(initialSelectedDateMillis = initialDateMillis)
+        DatePickerDialog(
+            onDismissRequest = { showDatePicker = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val selectedMillis = datePickerState.selectedDateMillis
+                        if (selectedMillis != null) {
+                            pickedDate = Instant.ofEpochMilli(selectedMillis)
+                                .atZone(ZoneOffset.UTC)
+                                .toLocalDate()
+                            showDatePicker = false
+                            showTimePicker = true
+                        }
+                    },
+                ) {
+                    Text("Далее")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDatePicker = false }) {
+                    Text("Отмена")
+                }
+            },
+        ) {
+            DatePicker(state = datePickerState)
+        }
+    }
+
+    if (showTimePicker) {
+        val baseTime = remember(state.remindAtMillis) {
+            state.remindAtMillis
+                ?.let { Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).toLocalTime() }
+                ?: LocalTime.of(
+                    (ZonedDateTime.now().hour + 1) % 24,
+                    0,
+                )
+        }
+        val timePickerState = rememberTimePickerState(
+            initialHour = baseTime.hour,
+            initialMinute = baseTime.minute,
+            is24Hour = true,
+        )
+        AlertDialog(
+            onDismissRequest = { showTimePicker = false },
+            title = { Text("Выберите время") },
+            text = {
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    TimePicker(state = timePickerState)
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val date = pickedDate ?: LocalDate.now()
+                        val millis = ZonedDateTime.of(
+                            date,
+                            LocalTime.of(timePickerState.hour, timePickerState.minute),
+                            ZoneId.systemDefault(),
+                        ).toInstant().toEpochMilli()
+                        viewModel.setRemindAtMillis(millis)
+                        showTimePicker = false
+                        showReminderPanel = false
+                    },
+                ) {
+                    Text("Готово")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showTimePicker = false }) {
+                    Text("Отмена")
+                }
+            },
+        )
+    }
 
     if (showDeleteDialog) {
         AlertDialog(
@@ -100,6 +221,7 @@ fun CardEditorScreen(
                 TextButton(
                     onClick = {
                         showDeleteDialog = false
+                        isClosing = true
                         viewModel.delete { deletedId ->
                             if (deletedId > 0L) {
                                 ReminderScheduler.cancelCardReminder(context, deletedId)
@@ -130,7 +252,7 @@ fun CardEditorScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                IconButton(onClick = onBack) {
+                IconButton(onClick = { finishAndSave() }) {
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Назад")
                 }
 
@@ -163,18 +285,7 @@ fun CardEditorScreen(
                     }
                     Spacer(Modifier.width(4.dp))
                     Surface(
-                        onClick = {
-                            if (state.canSave) {
-                                viewModel.save { savedId, remindAt ->
-                                    if (remindAt != null) {
-                                        ReminderScheduler.scheduleCardReminder(context, savedId, remindAt)
-                                    } else {
-                                        ReminderScheduler.cancelCardReminder(context, savedId)
-                                    }
-                                    onBack()
-                                }
-                            }
-                        },
+                        onClick = { finishAndSave() },
                         enabled = state.canSave,
                         color = if (state.canSave) {
                             MaterialTheme.colorScheme.primary
@@ -236,6 +347,9 @@ fun CardEditorScreen(
                                     .withNano(0)
                                 viewModel.setRemindAtMillis(tomorrow.toInstant().toEpochMilli())
                                 showReminderPanel = false
+                            }
+                            ReminderPresetPill("Выбрать дату…") {
+                                showDatePicker = true
                             }
                             if (state.remindAtMillis != null) {
                                 ReminderPresetPill("Убрать") {

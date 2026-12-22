@@ -14,8 +14,8 @@ android {
     applicationId = "com.impuls.app"
     minSdk = 26
     targetSdk = 36
-    versionCode = 7
-    versionName = "1.3.1"
+    versionCode = 8
+    versionName = "1.4.0"
   }
 
   signingConfigs {
@@ -35,7 +35,8 @@ android {
 
   buildTypes {
     release {
-      isMinifyEnabled = false
+      isMinifyEnabled = true
+      isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       signingConfigs.findByName("release")?.let { signingConfig = it }
     }
@@ -62,6 +63,10 @@ kotlin {
   compilerOptions {
     jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
   }
+}
+
+ksp {
+  arg("room.schemaLocation", "$projectDir/schemas")
 }
 
 dependencies {

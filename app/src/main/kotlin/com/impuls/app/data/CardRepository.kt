@@ -18,7 +18,6 @@ interface CardRepository {
     suspend fun saveCard(card: ImpulsCard): Long
     suspend fun importCards(cards: List<ImpulsCard>): Int
     suspend fun updateStatus(id: Long, status: CardStatus)
-    suspend fun toggleChecklistItem(cardId: Long, itemId: String)
     suspend fun deleteCard(id: Long)
 }
 
@@ -72,19 +71,6 @@ class RoomCardRepository(
             id = id,
             status = status.name,
             updatedAtMillis = System.currentTimeMillis(),
-        )
-    }
-
-    override suspend fun toggleChecklistItem(cardId: Long, itemId: String) {
-        val card = cardDao.getById(cardId)?.toDomain() ?: return
-        val updatedChecklist = card.checklist.map { item ->
-            if (item.id == itemId) item.copy(isDone = !item.isDone) else item
-        }
-        cardDao.upsert(
-            card.copy(
-                checklist = updatedChecklist,
-                updatedAtMillis = System.currentTimeMillis(),
-            ).toEntity(),
         )
     }
 

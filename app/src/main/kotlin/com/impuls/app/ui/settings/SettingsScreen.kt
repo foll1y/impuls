@@ -1,8 +1,10 @@
 package com.impuls.app.ui.settings
 
 import android.Manifest
+import android.app.AlarmManager
 import android.content.Intent
 import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -55,6 +57,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -74,6 +77,9 @@ import com.impuls.app.notifications.ImpulsNotifications
 import com.impuls.app.notifications.ReminderScheduler
 import com.impuls.app.ui.theme.previewSwatchColor
 import com.impuls.app.work.MorningDigestScheduler
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -84,7 +90,13 @@ fun SettingsScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var showKey by remember { mutableStateOf(false) }
+
+    val alarmManager = remember(context) { context.getSystemService(AlarmManager::class.java) }
+    val needsExactAlarmPermission = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+        alarmManager != null &&
+        !alarmManager.canScheduleExactAlarms()
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
@@ -94,11 +106,21 @@ fun SettingsScreen(
         contract = ActivityResultContracts.CreateDocument("application/json"),
     ) { uri ->
         if (uri != null) {
-            viewModel.buildBackupJson { jsonText ->
-                runCatching {
-                    context.contentResolver.openOutputStream(uri)?.use { out ->
-                        out.write(jsonText.toByteArray(Charsets.UTF_8))
+            scope.launch {
+                val (jsonText, count) = viewModel.generateBackupJson()
+                val writeResult = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val stream = context.contentResolver.openOutputStream(uri)
+                            ?: error("Не удалось открыть файл для записи")
+                        stream.use { out ->
+                            out.write(jsonText.toByteArray(Charsets.UTF_8))
+                        }
                     }
+                }
+                writeResult.onSuccess {
+                    viewModel.setBackupMessage("Бэкап сохранён (карточек: $count)")
+                }.onFailure { err ->
+                    viewModel.setBackupMessage("Не удалось сохранить бэкап: ${err.localizedMessage ?: "ошибка записи"}")
                 }
             }
         }
@@ -108,14 +130,22 @@ fun SettingsScreen(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri ->
         if (uri != null) {
-            val raw = runCatching {
-                context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
-            }.getOrNull()
-            if (raw != null) {
-                viewModel.restoreFromBackupJson(raw) { reminders ->
-                    reminders.forEach { (cardId, remindAt) ->
-                        ReminderScheduler.scheduleCardReminder(context, cardId, remindAt)
+            scope.launch {
+                val readResult = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val stream = context.contentResolver.openInputStream(uri)
+                            ?: error("Не удалось открыть файл для чтения")
+                        stream.bufferedReader(Charsets.UTF_8).use { it.readText() }
                     }
+                }
+                readResult.onSuccess { raw ->
+                    viewModel.restoreFromBackupJson(raw) { reminders ->
+                        reminders.forEach { (cardId, remindAt) ->
+                            ReminderScheduler.scheduleCardReminder(context, cardId, remindAt)
+                        }
+                    }
+                }.onFailure { err ->
+                    viewModel.setBackupMessage("Не удалось прочитать файл: ${err.localizedMessage ?: "ошибка чтения"}")
                 }
             }
         }
@@ -492,6 +522,22 @@ fun SettingsScreen(
                 }
             }
 
+            if (needsExactAlarmPermission) {
+                OutlinedButton(
+                    onClick = {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            runCatching {
+                                context.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM))
+                            }
+                        }
+                    },
+                    shape = CircleShape,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Разрешить точные напоминания")
+                }
+            }
+
             if (state.savedNotice) {
                 Text(
                     text = "Настройки сохранены.",
@@ -504,21 +550,23 @@ fun SettingsScreen(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                OutlinedButton(
-                    onClick = viewModel::testConnection,
-                    enabled = !state.isTesting && state.apiKey.isNotBlank(),
-                    shape = CircleShape,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    if (state.isTesting) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text("Проверяю...")
-                    } else {
-                        Text("Проверить")
+                if (state.processingMode == ProcessingMode.GEMINI_API) {
+                    OutlinedButton(
+                        onClick = viewModel::testConnection,
+                        enabled = !state.isTesting && state.apiKey.isNotBlank(),
+                        shape = CircleShape,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        if (state.isTesting) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text("Проверяю...")
+                        } else {
+                            Text("Проверить")
+                        }
                     }
                 }
 

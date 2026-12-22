@@ -30,13 +30,18 @@ object LocalThoughtProcessor {
         option = RegexOption.IGNORE_CASE,
     )
 
+    private val wednesdayRegex = Regex(
+        pattern = """(?:^|\s)(?:в\s+)?сред[уыае](?=\s|$|[,.;!?])""",
+        option = RegexOption.IGNORE_CASE,
+    )
+
     private val tagRules: List<Pair<String, List<String>>> = listOf(
         "покупки" to listOf("купить", "заказать", "магазин", "корм", "молоко", "хлеб", "батарейк", "продукт"),
         "дом" to listOf("дом", "кот", "квартир", "уборк", "почин", "ламп", "кухн"),
         "здоровье" to listOf("врач", "стоматолог", "аптек", "таблет", "спорт", "зал", "анализ"),
         "проекты" to listOf("бот", "приложен", "код", "сайт", "фич", "дизайн", "проект"),
-        "работа" to listOf("работ", "созвон", "митинг", "задач", "клиент", "отч[её]т", "коллег"),
-        "финансы" to listOf("оплат", "перевод", "сч[её]т", "банк", "налог", "подписк"),
+        "работа" to listOf("работ", "созвон", "митинг", "задач", "клиент", "отчет", "отчёт", "коллег"),
+        "финансы" to listOf("оплат", "перевод", "счет", "счёт", "банк", "налог", "подписк"),
         "идеи" to listOf("идея", "идейк", "придумал", "концепт"),
     )
 
@@ -141,7 +146,7 @@ object LocalThoughtProcessor {
         val defaultHour = when {
             explicitHour != null -> explicitHour
             lower.contains("утр") -> 10
-            lower.contains("дн[её]м") || lower.contains("днем") -> 14
+            lower.contains("днём") || lower.contains("днем") -> 14
             lower.contains("вечер") -> 19
             else -> 10
         }
@@ -153,7 +158,7 @@ object LocalThoughtProcessor {
             lower.contains("сегодня") -> now
             lower.contains("понедельник") -> now.with(TemporalAdjusters.next(DayOfWeek.MONDAY))
             lower.contains("вторник") -> now.with(TemporalAdjusters.next(DayOfWeek.TUESDAY))
-            lower.contains("сред") -> now.with(TemporalAdjusters.next(DayOfWeek.WEDNESDAY))
+            wednesdayRegex.containsMatchIn(lower) -> now.with(TemporalAdjusters.next(DayOfWeek.WEDNESDAY))
             lower.contains("четверг") -> now.with(TemporalAdjusters.next(DayOfWeek.THURSDAY))
             lower.contains("пятниц") -> now.with(TemporalAdjusters.next(DayOfWeek.FRIDAY))
             lower.contains("суббот") -> now.with(TemporalAdjusters.next(DayOfWeek.SATURDAY))

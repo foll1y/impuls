@@ -182,12 +182,13 @@ class SettingsViewModel(
         }
     }
 
-    fun buildBackupJson(onReady: (String) -> Unit) {
-        viewModelScope.launch {
-            val cards = cardRepository.observeCards().first()
-            onReady(BackupManager.serializeCards(cards))
-            _uiState.update { it.copy(backupMessage = "Бэкап сохранён (карточек: ${cards.size})") }
-        }
+    suspend fun generateBackupJson(): Pair<String, Int> {
+        val cards = cardRepository.observeCards().first()
+        return BackupManager.serializeCards(cards) to cards.size
+    }
+
+    fun setBackupMessage(message: String) {
+        _uiState.update { it.copy(backupMessage = message) }
     }
 
     fun restoreFromBackupJson(
